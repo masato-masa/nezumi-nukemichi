@@ -1,0 +1,636 @@
+import { EV, RES, WAIT, cloneState, colOf, compile, initialState, legal, previewCats, rowOf, step, type CatMove, type State } from '../../engine.ts';
+import { getLevel, nextLevelId, worldIndexOf } from '../../levels.ts';
+import { firstMove } from '../../solver.ts';
+import { TECH, WORLD_TEXT } from '../../texts.ts';
+import { CAT_COLORS, FLOOR, HOLE_COLORS, INK, catArt, cheeseArt, gateArt, goalArt, holeArt, mouseArt, switchArt, wallArt } from '../art.ts';
+import { iconBack, iconGear, iconHelp, iconHint, iconReset, iconUndo } from '../icons.ts';
+import { openHelpSheet, openSettingsSheet } from '../sheets.ts';
+import { sfx } from '../sfx.ts';
+import { classify, type Pt } from '../touch.ts';
+import type { Deps } from '../types.ts';
+
+const stars = (n: number): string => [0, 1, 2].map((i) => `<span class="star${i < n ? ' on' : ''}">★</span>`).join('');
+const reduced = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const MAX_T = 62;
+const MIN_T = 22;
+const PAD = 4;
+const SVGNS = 'http://www.w3.org/2000/svg';
+const HINT = '#ff7a00';
+const ARROW = ['↑', '↓', '←', '→'];
+const DIRNAME = ['うえ', 'した', 'ひだり', 'みぎ'];
+
+export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () => void {
+  const def = getLevel(levelId);
+  if (!def) {
+    deps.go({ screen: 'home' });
+    return () => {};
+  }
+  const level = def;
+  const L = compile(level);
+  const wi = worldIndexOf(level.id);
+  const li = Number(level.id.split('-')[1]) - 1;
+  const next = nextLevelId(level.id);
+  const noMotion = reduced();
+  const tech = TECH[level.tech]!;
+
+  // ---- 状態 ----
+  let cur: State = initialState(L);
+  let hist: State[] = []; // 動く前の 状態
+  let acts: number[] = [];
+  let stash: { hist: State[]; acts: number[] } | null = null;
+  let failed: { s: State; res: number } | null = null;
+  let cleared = false;
+  let disposed = false;
+  let hintsUsed = 0;
+  let curHint: { a: number; stage: 1 | 2; ev: number; dest: number; wait: boolean } | null = null;
+  let hintTimer = 0;
+  let noteTimer = 0;
+  let overlayTimer = 0;
+  let t = 36;
+  let gl = PAD;
+  let gt = PAD;
+  const timers = new Set<number>();
+  const later = (fn: () => void, ms: number): void => {
+    const id = window.setTimeout(() => {
+      timers.delete(id);
+      if (!disposed) fn();
+    }, ms);
+    timers.add(id);
+  };
+  // 保存の 手を たどりなおす
+  const saved = deps.store.progress(level.id);
+  if (saved) {
+    let s = cur;
+    const a2: number[] = [];
+    const h2: State[] = [];
+    for (const ch of saved.a) {
+      const a = Number(ch);
+      const o = step(L, s, a);
+      if (!o || o.res !== RES.PLAY) break;
+      h2.push(s);
+      a2.push(a);
+      s = o.s;
+    }
+    cur = s;
+    hist = h2;
+    acts = a2;
+    hintsUsed = saved.h;
+  }
+
+  // ---- DOM ----
+  root.innerHTML = `
+    <div class="app game-screen" data-level="${level.id}">
+      <header class="header">
+        <div class="header-row">
+          <div class="header-left"><button class="icon-btn back-btn" type="button" aria-label="もどる">${iconBack()}</button></div>
+          <h1 class="title">ステージ ${level.id}</h1>
+          <div class="header-actions">
+            <button class="icon-btn help-btn" type="button" aria-label="遊びかた">${iconHelp()}</button>
+            <button class="icon-btn settings-btn" type="button" aria-label="設定">${iconGear()}</button>
+          </div>
+        </div>
+        <div class="status-bar"><span class="stat" aria-label="手数"><span class="stat-label">てすう</span><span class="stat-num moves-now">0</span></span><span class="stat sleepy" hidden><span class="stat-label">ねむり あと</span><span class="stat-num sleep-now">0</span></span></div>
+      </header>
+      <div class="board-wrap"><div class="stage"><svg class="board" xmlns="${SVGNS}" role="img" aria-label="盤。タップかスワイプでネズミを 1 マス 動かす"></svg></div>
+        <div class="msg-area"><p class="msg" aria-live="polite"></p>
+          <div class="fail-bar" hidden><button class="fail-btn undo1" type="button">ひとつ もどる</button><button class="fail-btn quiet restart1" type="button">はじめから</button></div>
+        </div>
+      </div>
+      <footer class="dock">
+        <div class="footer tools">
+          <button class="tool undo-btn" type="button" aria-label="ひとつもどす" disabled>${iconUndo()}</button>
+          <button class="wait-btn" type="button" aria-label="まつ（その場で 1 ターン）"><span class="wait-z">…</span>まつ</button>
+          <button class="tool retry-btn" type="button" aria-label="はじめから">${iconReset()}</button>
+          <button class="tool hint-btn" type="button" aria-label="ヒント">${iconHint()}</button>
+        </div>
+      </footer>
+      <div class="overlay game-message" hidden>
+        <div class="sheet message-card">
+          <p class="message-title">チーズに とどいた！</p>
+          <p class="message-stars"></p>
+          <p class="message-sub"></p>
+          <div class="message-buttons">
+            <button class="sheet-btn next-btn" type="button">つぎへ</button>
+            <button class="sheet-btn quiet again-btn" type="button">もういちど</button>
+            <button class="sheet-btn quiet select-btn" type="button">ステージへ</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  const q = <T extends HTMLElement>(sel: string): T => root.querySelector<T>(sel)!;
+  const wrap = q('.board-wrap');
+  const stage = q('.stage');
+  const board = root.querySelector<SVGSVGElement>('.board')!;
+  const msgEl = q('.msg');
+  const failBar = q('.fail-bar');
+  const undoBtn = q<HTMLButtonElement>('.undo-btn');
+  const hintBtn = q<HTMLButtonElement>('.hint-btn');
+  const waitBtn = q<HTMLButtonElement>('.wait-btn');
+  const movesEl = q('.moves-now');
+  const sleepyEl = q('.sleepy');
+  const sleepNum = q('.sleep-now');
+  if (!next) q('.next-btn').setAttribute('hidden', '');
+
+  const mk = (tag: string, attrs: Record<string, string | number>, parent?: Element): SVGElement => {
+    const e = document.createElementNS(SVGNS, tag);
+    for (const [a, v] of Object.entries(attrs)) e.setAttribute(a, String(v));
+    parent?.appendChild(e);
+    return e;
+  };
+  const defs = mk('defs', {}, board);
+  defs.innerHTML = `<pattern id="hatch" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="10" height="10" fill="#e5484d" fill-opacity="0.22"/><path d="M0 0 V10" stroke="#d12f3a" stroke-width="3" stroke-opacity="0.55"/></pattern><marker id="ah" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="context-stroke"/></marker>`;
+  const gStatic = mk('g', { class: 'l-static', 'pointer-events': 'none' }, board);
+  const gDanger = mk('g', { class: 'l-danger', 'pointer-events': 'none' }, board);
+  const gGhost = mk('g', { class: 'l-ghost', 'pointer-events': 'none' }, board);
+  const gAct = mk('g', { class: 'l-act', 'pointer-events': 'none' }, board);
+  const gHint = mk('g', { class: 'l-hint', 'pointer-events': 'none' }, board);
+  const ox = (i: number): number => gl + colOf(i) * t;
+  const oy = (i: number): number => gt + rowOf(i) * t;
+  const at = (inner: string, i: number, extra = ''): string => `<g transform="translate(${ox(i)} ${oy(i)}) scale(${t / 100})" ${extra}>${inner}</g>`;
+
+  // 動く もの（ネズミ・猫）は 残して CSS で 動かす
+  const actors: SVGGElement[] = [];
+  const mouseG = mk('g', { class: 'actor mouse', 'data-role': 'mouse' }, gAct) as SVGGElement;
+  const mouseIn = mk('g', { class: 'actor-in' }, mouseG) as SVGGElement;
+  L.cats.forEach((c, i) => {
+    const g = mk('g', { class: `actor cat cat-${c.k}`, 'data-role': 'cat', 'data-i': i }, gAct) as SVGGElement;
+    mk('g', { class: 'actor-in' }, g);
+    actors.push(g);
+  });
+  let lastSig = '';
+  const place = (g: SVGGElement, cell: number, delay: number, animate: boolean): void => {
+    g.style.transition = animate && !noMotion ? `transform 0.18s cubic-bezier(0.34, 1.4, 0.5, 1) ${delay}s` : 'none';
+    g.style.transform = `translate(${ox(cell)}px, ${oy(cell)}px)`;
+    g.dataset.cell = String(cell);
+  };
+
+  // ---- 描く ----
+  const drawStatic = (s: State): void => {
+    let o = `<rect x="${gl - 1}" y="${gt - 1}" width="${9 * t + 2}" height="${9 * t + 2}" rx="6" fill="${FLOOR}"/>`;
+    let grid = '';
+    for (let a = 1; a < 9; a++) grid += `M${gl + a * t} ${gt}V${gt + 9 * t}M${gl} ${gt + a * t}H${gl + 9 * t}`;
+    o += `<path d="${grid}" stroke="#e7d9c2" stroke-width="1" fill="none"/>`;
+    for (let i = 0; i < 81; i++) {
+      const ch = level.map[rowOf(i)]![colOf(i)]!;
+      if (ch === '#') o += at(wallArt(), i);
+      else if (ch === 'G') o += at(goalArt(), i, 'data-role="goal"');
+      else if (ch === 'X') o += at(switchArt(), i, 'data-role="switch"');
+      else if (ch === 'W' || ch === 'w') o += at(gateArt((ch === 'W') === (s.sw === 0)), i, `data-role="gate" data-closed="${(ch === 'W') === (s.sw === 0) ? 1 : 0}"`);
+      else if (ch >= 'a' && ch <= 'd') o += at(holeArt(ch), i, `data-role="hole" data-c="${ch}"`);
+      else if (ch === 'C') {
+        const idx = L.cheeseIdx[i]!;
+        if (!((s.ch >> idx) & 1)) o += at(cheeseArt(), i, 'data-role="cheese"');
+      }
+    }
+    gStatic.innerHTML = o;
+  };
+  const drawDanger = (s: State): void => {
+    gDanger.replaceChildren();
+    if (!L.hasGuard) return;
+    const dg = L.danger[s.sw]!;
+    const asleep = s.F > 0;
+    for (let i = 0; i < 81; i++)
+      if (dg[i]) mk('rect', { x: ox(i) + 1, y: oy(i) + 1, width: t - 2, height: t - 2, rx: 4, fill: asleep ? 'none' : 'url(#hatch)', stroke: '#d12f3a', 'stroke-opacity': asleep ? 0.25 : 0.7, 'stroke-width': 1.6, 'stroke-dasharray': asleep ? '4 4' : '0', 'data-role': 'danger', 'data-cell': i }, gDanger);
+  };
+  const catSvg = (i: number, s: State, rest: boolean): string => {
+    const c = L.cats[i]!;
+    return `<g transform="scale(${t / 100})">${catArt(c.k, { asleep: s.F > 0, dir: c.dir, rest })}</g>`;
+  };
+  let preview: CatMove[] = [];
+  const drawActors = (s: State, animate: boolean, fresh: boolean): void => {
+    const mouseCell = s.m;
+    mouseIn.innerHTML = `<g transform="scale(${t / 100})">${mouseArt()}</g>`;
+    place(mouseG, mouseCell, 0, animate);
+    const mv = failed ? [] : previewCats(L, s);
+    preview = mv;
+    actors.forEach((g, i) => {
+      const inn = g.firstElementChild as SVGGElement;
+      inn.innerHTML = catSvg(i, s, !!mv[i]?.rest);
+      place(g, s.cp[i]!, animate ? 0.12 : 0, animate);
+      g.classList.toggle('asleep', s.F > 0);
+    });
+    void fresh;
+  };
+  const drawGhosts = (s: State): void => {
+    gGhost.replaceChildren();
+    if (failed || cleared) return;
+    preview.forEach((m, i) => {
+      if (m.to === m.from) return;
+      const c = L.cats[i]!;
+      const col = CAT_COLORS[c.k];
+      const g = mk('g', { class: 'ghost', opacity: 0.4 }, gGhost);
+      g.innerHTML = `<g transform="translate(${ox(m.to)} ${oy(m.to)})">${catSvg(i, s, false)}</g>`;
+      const x1 = ox(m.from) + t / 2;
+      const y1 = oy(m.from) + t / 2;
+      const x2 = ox(m.to) + t / 2;
+      const y2 = oy(m.to) + t / 2;
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const len = Math.hypot(dx, dy) || 1;
+      const sh = t * 0.34;
+      const ux = dx / len;
+      const uy = dy / len;
+      const ex = x2 - ux * sh;
+      const ey = y2 - uy * sh;
+      const sw = Math.max(2.2, t * 0.09);
+      mk('line', { x1: x1 + ux * sh * 0.5, y1: y1 + uy * sh * 0.5, x2: ex - ux * sw * 1.2, y2: ey - uy * sw * 1.2, stroke: col, 'stroke-width': sw, 'stroke-linecap': 'round', 'stroke-dasharray': c.k === 'c' || c.k === 's' ? `${t * 0.14} ${t * 0.1}` : '0', class: 'cat-arrow', 'data-role': 'arrow', 'data-i': i, 'data-to': m.to }, gGhost);
+      const hw = sw * 1.7;
+      mk('polygon', { points: `${ex},${ey} ${ex - ux * hw * 1.6 - uy * hw},${ey - uy * hw * 1.6 + ux * hw} ${ex - ux * hw * 1.6 + uy * hw},${ey - uy * hw * 1.6 - ux * hw}`, fill: col, stroke: INK, 'stroke-width': 1, 'stroke-linejoin': 'round', class: 'cat-arrow' }, gGhost);
+    });
+  };
+  const drawHint = (): void => {
+    gHint.replaceChildren();
+    waitBtn.classList.remove('glow');
+    const h = curHint;
+    if (!h) return;
+    const m = cur.m;
+    // 1 段目: どの あたりか（ネズミの まわり 2 マスの はんい + 近い 猫）
+    const r0 = Math.max(0, rowOf(m) - 2);
+    const r1 = Math.min(8, rowOf(m) + 2);
+    const c0 = Math.max(0, colOf(m) - 2);
+    const c1 = Math.min(8, colOf(m) + 2);
+    mk('rect', { x: gl + c0 * t + 2, y: gt + r0 * t + 2, width: (c1 - c0 + 1) * t - 4, height: (r1 - r0 + 1) * t - 4, rx: 8, fill: 'none', stroke: HINT, 'stroke-width': 2.8, 'stroke-dasharray': '7 5', class: 'hint-ring', 'data-role': 'hint-area' }, gHint);
+    L.cats.forEach((_, i) => {
+      const cc = cur.cp[i]!;
+      if (Math.abs(rowOf(cc) - rowOf(m)) + Math.abs(colOf(cc) - colOf(m)) <= 5) mk('circle', { cx: ox(cc) + t / 2, cy: oy(cc) + t / 2, r: t * 0.5, fill: 'none', stroke: HINT, 'stroke-width': 2.4, class: 'hint-ring', 'data-role': 'hint-cat' }, gHint);
+    });
+    if (h.stage < 2) return;
+    // 2 段目: 次の 1 手
+    if (h.wait) {
+      mk('circle', { cx: ox(m) + t / 2, cy: oy(m) + t / 2, r: t * 0.46, fill: HINT, 'fill-opacity': 0.25, stroke: HINT, 'stroke-width': 3, class: 'hint-ring', 'data-role': 'hint-wait' }, gHint);
+      waitBtn.classList.add('glow');
+    } else {
+      mk('rect', { x: ox(h.dest) + 1.5, y: oy(h.dest) + 1.5, width: t - 3, height: t - 3, rx: Math.max(3, t * 0.14), fill: HINT, 'fill-opacity': 0.3, stroke: HINT, 'stroke-width': 2.8, class: 'hint-ring', 'data-role': 'hint-ans', 'data-cell': h.dest }, gHint);
+      const tx = mk('text', { x: ox(h.dest) + t / 2, y: oy(h.dest) + t * 0.68, 'text-anchor': 'middle', 'font-size': t * 0.56, 'font-weight': 800, fill: HINT, class: 'hint-ring' }, gHint);
+      tx.textContent = ARROW[h.a]!;
+    }
+  };
+  const redraw = (animate = false): void => {
+    const s = failed ? failed.s : cur;
+    const sig = `${s.sw}|${s.ch}|${s.F > 0 ? 1 : 0}|${t}|${gl}`;
+    if (sig !== lastSig) {
+      lastSig = sig;
+      drawStatic(s);
+    }
+    drawDanger(s);
+    drawActors(s, animate, false);
+    drawGhosts(s);
+    drawHint();
+    movesEl.textContent = String(acts.length);
+    sleepyEl.hidden = !(s.F > 0);
+    sleepNum.textContent = String(s.F);
+    undoBtn.disabled = (hist.length === 0 && !stash && !failed) || cleared;
+    root.dataset.moves = String(acts.length);
+    root.dataset.state = cleared ? 'clear' : failed ? 'fail' : 'play';
+    mouseG.classList.toggle('dead', !!failed);
+  };
+  const layout = (): void => {
+    const w = wrap.clientWidth - 2;
+    const h = wrap.clientHeight - q('.msg-area').offsetHeight - 6;
+    t = Math.max(MIN_T, Math.min(MAX_T, Math.floor((Math.min(w, h) - PAD * 2) / 9)));
+    gl = PAD;
+    gt = PAD;
+    const Wd = gl * 2 + 9 * t;
+    stage.style.width = `${Wd}px`;
+    stage.style.height = `${Wd}px`;
+    board.setAttribute('width', String(Wd));
+    board.setAttribute('height', String(Wd));
+    board.setAttribute('viewBox', `0 0 ${Wd} ${Wd}`);
+    board.dataset.t = String(t);
+    board.dataset.gx = String(gl);
+    board.dataset.gy = String(gt);
+    lastSig = '';
+    redraw(false);
+  };
+
+  // ---- 表示 ----
+  const baseMsg = (): string => (li === 0 ? WORLD_TEXT[wi]!.teach : `手筋「${tech.name}」― ${tech.look}`);
+  const setMsg = (text: string, note = false, ms = 0): void => {
+    window.clearTimeout(noteTimer);
+    msgEl.textContent = text;
+    msgEl.classList.toggle('note', note);
+    if (ms) noteTimer = window.setTimeout(() => setMsg(baseMsg()), ms);
+  };
+  const persist = (): void => {
+    if (cleared) return;
+    if (!acts.length && hintsUsed === 0) deps.store.dropSave(level.id);
+    else deps.store.setProgress(level.id, { a: acts.join(''), h: hintsUsed });
+  };
+  const clearHint = (): void => {
+    window.clearTimeout(hintTimer);
+    curHint = null;
+    delete hintBtn.dataset.stage;
+    gHint.replaceChildren();
+    waitBtn.classList.remove('glow');
+  };
+
+  // ---- クリア ----
+  const win = (): void => {
+    cleared = true;
+    clearHint();
+    setMsg('');
+    const stn = deps.store.record(level.id, hintsUsed, acts.length);
+    redraw(true);
+    board.classList.add('solved');
+    root.classList.add('is-cleared');
+    later(() => sfx.clear(), noMotion ? 0 : 300);
+    if (!noMotion) {
+      for (let i = 0; i < 14; i++) {
+        const sp = document.createElement('i');
+        sp.className = 'spark';
+        sp.style.left = `${6 + Math.random() * 88}%`;
+        sp.style.top = `${6 + Math.random() * 88}%`;
+        sp.style.animationDelay = `${0.3 + Math.random() * 0.5}s`;
+        sp.textContent = '✦';
+        stage.appendChild(sp);
+      }
+    }
+    overlayTimer = window.setTimeout(() => {
+      if (disposed) return;
+      q('.message-stars').innerHTML = stars(stn);
+      q('.message-sub').textContent = `${acts.length} 手（さいたん ${level.best} 手）${hintsUsed ? `・ヒント ${hintsUsed} 回` : '・ヒントなし'}`;
+      q('.game-message').hidden = false;
+    }, noMotion ? 300 : 1100);
+  };
+
+  // ---- 1 手 ----
+  const act = (a: number): void => {
+    if (cleared || disposed) return;
+    if (failed) return;
+    const o = step(L, cur, a, true);
+    if (!o) {
+      mouseG.classList.remove('bump');
+      void (mouseG as unknown as HTMLElement).getBoundingClientRect();
+      mouseG.classList.add('bump');
+      return;
+    }
+    if (curHint) clearHint();
+    stash = null;
+    if (o.res === RES.PLAY || o.res === RES.WIN) {
+      hist.push(cur);
+      acts.push(a);
+      cur = o.s;
+    }
+    if (a === WAIT) sfx.wait();
+    else sfx.step();
+    if (o.ev & EV.HOLE) sfx.warp();
+    if (o.ev & EV.CHEESE) sfx.cheese();
+    if (o.ev & EV.SWITCH) sfx.sw();
+    if (o.moves?.some((m) => m.to !== m.from)) sfx.cat();
+    if (o.res === RES.WIN) {
+      persist();
+      win();
+      return;
+    }
+    if (o.res !== RES.PLAY) {
+      failed = { s: o.s, res: o.res };
+      sfx.caught();
+      redraw(true);
+      setMsg(o.res === RES.SEEN ? '見張りに 見つかった！' : o.res === RES.SWAP ? 'すれちがって つかまった！' : 'つかまった！', true);
+      failBar.hidden = false;
+      msgEl.hidden = true;
+      return;
+    }
+    redraw(true);
+    persist();
+    if (msgEl.classList.contains('note')) setMsg(baseMsg());
+  };
+  const hideFail = (): void => {
+    failBar.hidden = true;
+    msgEl.hidden = false;
+  };
+  const undo = (): void => {
+    if (cleared) return;
+    clearHint();
+    if (failed) {
+      failed = null;
+      hideFail();
+    } else if (hist.length) {
+      cur = hist.pop()!;
+      acts.pop();
+    } else if (stash) {
+      const sh = stash;
+      hist = sh.hist;
+      acts = sh.acts;
+      cur = hist.length ? cloneState(hist[hist.length - 1]!) : initialState(L);
+      // 最後の 手の あとの 状態を とりもどす
+      cur = replay(acts);
+      hist = histOf(acts);
+      stash = null;
+    } else return;
+    sfx.back();
+    setMsg(baseMsg());
+    redraw(true);
+    persist();
+  };
+  const replay = (list: number[]): State => {
+    let s = initialState(L);
+    for (const a of list) s = step(L, s, a)!.s;
+    return s;
+  };
+  const histOf = (list: number[]): State[] => {
+    const out: State[] = [];
+    let s = initialState(L);
+    for (const a of list) {
+      out.push(s);
+      s = step(L, s, a)!.s;
+    }
+    return out;
+  };
+  const retry = (): void => {
+    if (cleared) return;
+    clearHint();
+    if (!acts.length && !failed) return;
+    stash = { hist: hist.slice(), acts: acts.slice() };
+    failed = null;
+    hideFail();
+    hist = [];
+    acts = [];
+    cur = initialState(L);
+    sfx.back();
+    setMsg(baseMsg());
+    redraw(true);
+    persist();
+  };
+
+  // ---- ヒント（2 段）----
+  const moveName = (ev: number): string => {
+    if (ev & EV.HOLE) return TECH.hole!.name;
+    if (ev & EV.CHEESE) return TECH.cheese!.name;
+    if (ev & EV.SWITCH) return TECH.sw!.name;
+    if (ev & EV.WAIT) return TECH.matsu!.name;
+    if (ev & EV.BACK) return TECH.hiki!.name;
+    if (ev & EV.TAIL) return TECH.tail!.name;
+    return tech.name;
+  };
+  const lookOf = (ev: number): string => {
+    if (ev & EV.HOLE) return TECH.hole!.look;
+    if (ev & EV.CHEESE) return TECH.cheese!.look;
+    if (ev & EV.SWITCH) return TECH.sw!.look;
+    if (ev & EV.WAIT) return TECH.matsu!.look;
+    if (ev & EV.BACK) return TECH.hiki!.look;
+    if (ev & EV.TAIL) return TECH.tail!.look;
+    return tech.look;
+  };
+  const armHint = (): void => {
+    window.clearTimeout(hintTimer);
+    hintTimer = window.setTimeout(() => {
+      clearHint();
+      setMsg(baseMsg());
+    }, 14000);
+  };
+  const doHint = (): void => {
+    if (cleared) return;
+    if (failed) {
+      setMsg('まず「ひとつ もどる」を おそう', true, 3000);
+      return;
+    }
+    if (curHint && curHint.stage === 1) {
+      curHint.stage = 2;
+      delete hintBtn.dataset.stage;
+      sfx.hint();
+      setMsg(curHint.wait ? '次は「まつ」（その場で 1 ターン）' : `次は ${DIRNAME[curHint.a]} へ（${ARROW[curHint.a]}）`, true);
+      drawHint();
+      armHint();
+      return;
+    }
+    clearHint();
+    setMsg('かんがえ中…', true);
+    later(() => {
+      const fm = firstMove(L, cur);
+      hintsUsed++;
+      sfx.hint();
+      persist();
+      if (!fm) {
+        setMsg('このままでは つんでいる。「ひとつ もどる」で もどろう', true);
+        undoBtn.classList.add('need');
+        later(() => undoBtn.classList.remove('need'), 2500);
+        return;
+      }
+      const o = step(L, cur, fm.a)!;
+      curHint = { a: fm.a, stage: 1, ev: o.ev, dest: o.s.m, wait: fm.a === WAIT };
+      hintBtn.dataset.stage = '1';
+      setMsg(`手筋「${moveName(o.ev)}」― ${lookOf(o.ev)}`, true);
+      drawHint();
+      armHint();
+    }, 20);
+  };
+
+  // ---- ポインタ ----（判定は ui/touch.ts。測定は scripts/touch-sim.ts）
+  let path: Pt[] | null = null;
+  let downId = -1;
+  const local = (ev: PointerEvent): Pt => {
+    const r = board.getBoundingClientRect();
+    return [ev.clientX - r.left - gl, ev.clientY - r.top - gt];
+  };
+  const onDown = (ev: PointerEvent): void => {
+    if (cleared || path || (ev.pointerType === 'mouse' && ev.button !== 0)) return;
+    ev.preventDefault();
+    path = [local(ev)];
+    downId = ev.pointerId;
+    try {
+      board.setPointerCapture(ev.pointerId);
+    } catch {
+      /* 無視 */
+    }
+  };
+  const onMove = (ev: PointerEvent): void => {
+    if (!path || ev.pointerId !== downId) return;
+    const evs = typeof ev.getCoalescedEvents === 'function' ? ev.getCoalescedEvents() : [];
+    for (const e2 of evs.length ? evs : [ev]) path.push(local(e2));
+  };
+  const onUp = (ev: PointerEvent): void => {
+    const p = path;
+    if (!p || ev.pointerId !== downId) return;
+    path = null;
+    p.push(local(ev));
+    const m = cur.m;
+    const d = classify(p, { t, mx: colOf(m) * t + t / 2, my: rowOf(m) * t + t / 2 });
+    if (d >= 0) act(d);
+  };
+  const onCancel = (ev: PointerEvent): void => {
+    if (path && ev.pointerId === downId) path = null;
+  };
+
+  // もどすを おしつづけると 連続で もどる
+  let holdTimer = 0;
+  let holdRepeat = false;
+  const stopHold = (): void => {
+    window.clearTimeout(holdTimer);
+    window.clearInterval(holdTimer);
+  };
+  const onHoldDown = (ev: PointerEvent): void => {
+    if (!(ev.target as HTMLElement).closest('.undo-btn') || undoBtn.disabled) return;
+    holdRepeat = false;
+    stopHold();
+    holdTimer = window.setTimeout(() => {
+      holdRepeat = true;
+      undo();
+      holdTimer = window.setInterval(() => {
+        if (undoBtn.disabled) stopHold();
+        else undo();
+      }, 110);
+    }, 420);
+  };
+  const onClick = (ev: Event): void => {
+    const el = ev.target as HTMLElement;
+    if (el.closest('.undo-btn') && holdRepeat) {
+      holdRepeat = false;
+      return;
+    }
+    if (el.closest('.back-btn')) deps.go({ screen: 'select' });
+    else if (el.closest('.help-btn')) openHelpSheet(WORLD_TEXT[wi]!.kinds);
+    else if (el.closest('.settings-btn')) openSettingsSheet();
+    else if (el.closest('.undo-btn') || el.closest('.undo1')) undo();
+    else if (el.closest('.retry-btn') || el.closest('.restart1')) retry();
+    else if (el.closest('.hint-btn')) doHint();
+    else if (el.closest('.wait-btn')) act(WAIT);
+    else if (el.closest('.next-btn') && next) deps.go({ screen: 'play', levelId: next });
+    else if (el.closest('.again-btn')) deps.go({ screen: 'play', levelId: level.id });
+    else if (el.closest('.select-btn')) deps.go({ screen: 'select' });
+  };
+  const onKey = (ev: KeyboardEvent): void => {
+    if (document.querySelector('.overlay:not([hidden]):not(.game-message)') || ev.ctrlKey || ev.metaKey) return;
+    const k = ev.key;
+    if (k === 'ArrowUp' || k === 'w') act(0);
+    else if (k === 'ArrowDown' || k === 's') act(1);
+    else if (k === 'ArrowLeft' || k === 'a') act(2);
+    else if (k === 'ArrowRight' || k === 'd') act(3);
+    else if (k === ' ' || k === 'Enter') act(WAIT);
+    else if (k === 'z') undo();
+    else if (k === 'r') retry();
+    else return;
+    ev.preventDefault();
+  };
+
+  board.addEventListener('pointerdown', onDown);
+  board.addEventListener('pointermove', onMove);
+  board.addEventListener('pointerup', onUp);
+  board.addEventListener('pointercancel', onCancel);
+  root.addEventListener('click', onClick);
+  root.addEventListener('pointerdown', onHoldDown);
+  root.addEventListener('pointerup', stopHold);
+  root.addEventListener('pointercancel', stopHold);
+  document.addEventListener('keydown', onKey);
+  const ro = new ResizeObserver(() => layout());
+  ro.observe(wrap);
+  layout();
+  setMsg(baseMsg());
+  void legal;
+  void HOLE_COLORS;
+
+  return () => {
+    disposed = true;
+    stopHold();
+    window.clearTimeout(hintTimer);
+    window.clearTimeout(noteTimer);
+    window.clearTimeout(overlayTimer);
+    for (const id of timers) window.clearTimeout(id);
+    ro.disconnect();
+    document.removeEventListener('keydown', onKey);
+    root.removeEventListener('click', onClick);
+    root.removeEventListener('pointerdown', onHoldDown);
+    root.removeEventListener('pointerup', stopHold);
+    root.removeEventListener('pointercancel', stopHold);
+  };
+}
