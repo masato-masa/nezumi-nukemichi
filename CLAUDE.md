@@ -7,4 +7,4 @@
 - 面は `npm run levels`（README の固定コマンド。8 ワールド並列 → combine）。設計図は `scripts/plan.ts`、候補は `scripts/gen-core.ts`（山登り）、選び方は `scripts/build-levels.ts`（動的計画法の重み）。パラメータを変えたら `npm test`（audit）を必ず流す。
 - タッチ判定は純粋関数 `src/ui/touch.ts`。測定は `scripts/touch-sim.ts`（純粋）と `scripts/touch-audit.mjs`（ブラウザ）。
 - 保存キーの接頭辞は `nezumi:`。公開は `npm run deploy`（gh-pages）。dev ポートは 5447。
-- 絵はすべてコード製の SVG（`src/ui/art.ts`）。画像ファイルは持たない。
+- 絵は ChatGPT 製の透明 PNG（`assets-src/`）を `npm run art`（`scripts/slice-art.mjs`）で `public/art/*.webp` に切り出したもの。`src/ui/art.ts` は <image> を並べるだけ（SVG で絵を描き直さない）。アイコンは `npm run icons`。

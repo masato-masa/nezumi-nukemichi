@@ -2,7 +2,7 @@ import { EV, RES, WAIT, cloneState, colOf, compile, initialState, legal, preview
 import { getLevel, nextLevelId, worldIndexOf } from '../../levels.ts';
 import { firstMove } from '../../solver.ts';
 import { TECH, WORLD_TEXT } from '../../texts.ts';
-import { CAT_COLORS, FLOOR, HOLE_COLORS, INK, catArt, cheeseArt, gateArt, goalArt, holeArt, mouseArt, switchArt, wallArt } from '../art.ts';
+import { CAT_COLORS, FLOOR, HOLE_COLORS, INK, catArt, type MouseMood, cheeseArt, gateArt, goalArt, holeArt, mouseArt, switchArt, wallArt } from '../art.ts';
 import { iconBack, iconGear, iconHelp, iconHint, iconReset, iconUndo } from '../icons.ts';
 import { openHelpSheet, openSettingsSheet } from '../sheets.ts';
 import { sfx } from '../sfx.ts';
@@ -40,6 +40,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   let stash: { hist: State[]; acts: number[] } | null = null;
   let failed: { s: State; res: number } | null = null;
   let cleared = false;
+  let lastWait = false; // 直前の 手が「まつ」なら ネズミは 「ふー」
   let disposed = false;
   let hintsUsed = 0;
   let curHint: { a: number; stage: 1 | 2; ev: number; dest: number; wait: boolean } | null = null;
@@ -106,6 +107,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       </footer>
       <div class="overlay game-message" hidden>
         <div class="sheet message-card">
+          <img class="message-mouse" src="${import.meta.env.BASE_URL}art/mouse-win.webp" alt="" width="120" height="120" />
           <p class="message-title">チーズに とどいた！</p>
           <p class="message-stars"></p>
           <p class="message-sub"></p>
@@ -192,17 +194,23 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     for (let i = 0; i < 81; i++)
       if (dg[i]) mk('rect', { x: ox(i) + 1, y: oy(i) + 1, width: t - 2, height: t - 2, rx: 4, fill: asleep ? 'none' : 'url(#hatch)', stroke: '#d12f3a', 'stroke-opacity': asleep ? 0.25 : 0.7, 'stroke-width': 1.6, 'stroke-dasharray': asleep ? '4 4' : '0', 'data-role': 'danger', 'data-cell': i }, gDanger);
   };
-  const catSvg = (i: number, s: State, rest: boolean): string => {
+  const facing: boolean[] = L.cats.map(() => false); // 絵は 左向き。true = 右へ 向ける
+  const catSvg = (i: number, s: State, rest: boolean, flip = facing[i]!): string => {
     const c = L.cats[i]!;
-    return `<g transform="scale(${t / 100})">${catArt(c.k, { asleep: s.F > 0, dir: c.dir, rest })}</g>`;
+    return `<g transform="scale(${t / 100})">${catArt(c.k, { asleep: s.F > 0, flip, rest })}</g>`;
   };
   let preview: CatMove[] = [];
   const drawActors = (s: State, animate: boolean, fresh: boolean): void => {
     const mouseCell = s.m;
-    mouseIn.innerHTML = `<g transform="scale(${t / 100})">${mouseArt()}</g>`;
+    const mood: MouseMood = cleared ? 'win' : failed ? 'caught' : lastWait ? 'rest' : 'normal';
+    mouseIn.innerHTML = `<g transform="scale(${t / 100})">${mouseArt(mood)}</g>`;
     place(mouseG, mouseCell, 0, animate);
     const mv = failed ? [] : previewCats(L, s);
     preview = mv;
+    mv.forEach((m, i) => {
+      const dx = colOf(m.to) - colOf(m.from);
+      if (dx !== 0) facing[i] = dx > 0;
+    });
     actors.forEach((g, i) => {
       const inn = g.firstElementChild as SVGGElement;
       inn.innerHTML = catSvg(i, s, !!mv[i]?.rest);
@@ -219,7 +227,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       const c = L.cats[i]!;
       const col = CAT_COLORS[c.k];
       const g = mk('g', { class: 'ghost', opacity: 0.4 }, gGhost);
-      g.innerHTML = `<g transform="translate(${ox(m.to)} ${oy(m.to)})">${catSvg(i, s, false)}</g>`;
+      g.innerHTML = `<g transform="translate(${ox(m.to)} ${oy(m.to)})">${catSvg(i, s, false, facing[i])}</g>`;
       const x1 = ox(m.from) + t / 2;
       const y1 = oy(m.from) + t / 2;
       const x2 = ox(m.to) + t / 2;
@@ -371,6 +379,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       acts.push(a);
       cur = o.s;
     }
+    lastWait = a === WAIT && (o.res === RES.PLAY);
     if (a === WAIT) sfx.wait();
     else sfx.step();
     if (o.ev & EV.HOLE) sfx.warp();
@@ -418,6 +427,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       hist = histOf(acts);
       stash = null;
     } else return;
+    lastWait = false;
     sfx.back();
     setMsg(baseMsg());
     redraw(true);
@@ -447,6 +457,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     hist = [];
     acts = [];
     cur = initialState(L);
+    lastWait = false;
     sfx.back();
     setMsg(baseMsg());
     redraw(true);
