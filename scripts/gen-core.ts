@@ -17,8 +17,15 @@ export interface WorldSpec {
 }
 
 type Grid = string[][];
-const mkGrid = (): Grid => Array.from({ length: W }, () => Array<string>(W).fill('.'));
-const inb = (r: number, c: number): boolean => r >= 0 && r < W && c >= 0 && c < W;
+// 遊べる はんい（左上の BH × BW）。そとは ぜんぶ かべ。画面は かべだけの 外側を 見せない（NN-7: 盤を コンパクトに）。
+let BH = W;
+let BW = W;
+export const setBox = (h: number, w: number): void => {
+  BH = h;
+  BW = w;
+};
+const mkGrid = (): Grid => Array.from({ length: W }, (_, r) => Array.from({ length: W }, (_, c) => (r < BH && c < BW ? '.' : '#')));
+const inb = (r: number, c: number): boolean => r >= 0 && r < BH && c >= 0 && c < BW;
 
 function connected(g: Grid): boolean {
   let first = -1;
@@ -54,8 +61,8 @@ function genWalls(r: Rng, target: number): Grid {
     while (n < target && guard++ < 60) {
       const len = 1 + Math.floor(r() * 4);
       const horiz = r() < 0.5;
-      const r0 = Math.floor(r() * W);
-      const c0 = Math.floor(r() * W);
+      const r0 = Math.floor(r() * BH);
+      const c0 = Math.floor(r() * BW);
       const cells: [number, number][] = [];
       for (let k = 0; k < len; k++) cells.push(horiz ? [r0, c0 + k] : [r0 + k, c0]);
       if (cells.some(([a, b]) => !inb(a, b) || g[a]![b] === '#')) continue;
@@ -108,6 +115,7 @@ export interface Params {
   holes: number; // 穴の 組の 数（0/1/2）
   cheese: number;
   gate: boolean;
+  box?: [number, number]; // 遊べる はんい（たて, よこ）。なければ 9×9
 }
 
 function floorCells(g: Grid): number[] {
@@ -122,8 +130,8 @@ function patrolRoute(r: Rng, g: Grid, near: Set<number>, avoid: Set<number>): { 
     if (useLoop) {
       const h = 2 + Math.floor(r() * 2);
       const w = 2 + Math.floor(r() * 2);
-      const r0 = Math.floor(r() * (W - h + 1));
-      const c0 = Math.floor(r() * (W - w + 1));
+      const r0 = Math.floor(r() * Math.max(1, BH - h + 1));
+      const c0 = Math.floor(r() * Math.max(1, BW - w + 1));
       const cells: [number, number][] = [];
       for (let c = 0; c < w; c++) cells.push([r0, c0 + c]);
       for (let k = 1; k < h; k++) cells.push([r0 + k, c0 + w - 1]);
@@ -135,8 +143,8 @@ function patrolRoute(r: Rng, g: Grid, near: Set<number>, avoid: Set<number>): { 
       return { route: cells, loop: true };
     }
     const len = 3 + Math.floor(r() * 5);
-    let a = Math.floor(r() * W);
-    let b = Math.floor(r() * W);
+    let a = Math.floor(r() * BH);
+    let b = Math.floor(r() * BW);
     if (g[a]![b] !== '.') continue;
     let dir = Math.floor(r() * 4);
     const cells: [number, number][] = [[a, b]];
@@ -165,8 +173,8 @@ function patrolRoute(r: Rng, g: Grid, near: Set<number>, avoid: Set<number>): { 
 
 function guardSpot(r: Rng, g: Grid, near: Set<number>, avoid: Set<number>): { at: [number, number]; d: Dir } | null {
   for (let t = 0; t < 60; t++) {
-    const a = Math.floor(r() * W);
-    const b = Math.floor(r() * W);
+    const a = Math.floor(r() * BH);
+    const b = Math.floor(r() * BW);
     if (g[a]![b] !== '.' || avoid.has(cellOf(a, b))) continue;
     const d = Math.floor(r() * 4);
     let na = a;
@@ -186,6 +194,7 @@ function guardSpot(r: Rng, g: Grid, near: Set<number>, avoid: Set<number>): { at
 }
 
 export function makeCandidate(r: Rng, P: Params, id: string): LevelDef | null {
+  setBox(P.box?.[0] ?? W, P.box?.[1] ?? W);
   const target = P.walls[0] + Math.floor(r() * (P.walls[1] - P.walls[0] + 1));
   const g = genWalls(r, target);
   const fl = floorCells(g);
@@ -402,9 +411,9 @@ export function mutate(def: LevelDef, r: Rng): LevelDef | null {
     }
   } else if (op <= 5) {
     // かべを 1 マス かえる
-    const x = Math.floor(r() * NN);
-    const rr = rowOf(x);
-    const cc = colOf(x);
+    const rr = Math.floor(r() * BH);
+    const cc = Math.floor(r() * BW);
+    const x = cellOf(rr, cc);
     const ch = g[rr]![cc]!;
     if (ch === '#') g[rr]![cc] = '.';
     else if (ch === '.' && !occupied.has(x)) {

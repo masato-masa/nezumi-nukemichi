@@ -50,6 +50,21 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   let t = 36;
   let gl = PAD;
   let gt = PAD;
+  // 盤は 9×9 のまま だが、外側が ぜんぶ かべの ぶぶんは 見せない（かべ以外が ある 外接の 長方形だけ。2026-12-05 NN-7）
+  let br0 = 8;
+  let br1 = 0;
+  let bc0 = 8;
+  let bc1 = 0;
+  level.map.forEach((row, r) => [...row].forEach((ch, c) => {
+    if (ch === '#') return;
+    br0 = Math.min(br0, r);
+    br1 = Math.max(br1, r);
+    bc0 = Math.min(bc0, c);
+    bc1 = Math.max(bc1, c);
+  }));
+  const bh = br1 - br0 + 1;
+  const bw = bc1 - bc0 + 1;
+  const inBox = (i: number): boolean => rowOf(i) >= br0 && rowOf(i) <= br1 && colOf(i) >= bc0 && colOf(i) <= bc1;
   const timers = new Set<number>();
   const later = (fn: () => void, ms: number): void => {
     const id = window.setTimeout(() => {
@@ -146,8 +161,9 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   const gGhost = mk('g', { class: 'l-ghost', 'pointer-events': 'none' }, board);
   const gAct = mk('g', { class: 'l-act', 'pointer-events': 'none' }, board);
   const gHint = mk('g', { class: 'l-hint', 'pointer-events': 'none' }, board);
-  const ox = (i: number): number => gl + colOf(i) * t;
-  const oy = (i: number): number => gt + rowOf(i) * t;
+  const f1 = (n: number): number => Math.round(n * 10) / 10;
+  const ox = (i: number): number => gl + (colOf(i) - bc0) * t;
+  const oy = (i: number): number => gt + (rowOf(i) - br0) * t;
   const at = (inner: string, i: number, extra = ''): string => `<g transform="translate(${ox(i)} ${oy(i)}) scale(${t / 100})" ${extra}>${inner}</g>`;
 
   // 動く もの（ネズミ・猫）は 残して CSS で 動かす
@@ -168,11 +184,23 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
 
   // ---- 描く ----
   const drawStatic = (s: State): void => {
-    let o = `<rect x="${gl - 1}" y="${gt - 1}" width="${9 * t + 2}" height="${9 * t + 2}" rx="6" fill="${FLOOR}"/>`;
+    let o = `<rect x="${gl - 1}" y="${gt - 1}" width="${bw * t + 2}" height="${bh * t + 2}" rx="6" fill="${FLOOR}"/>`;
     let grid = '';
-    for (let a = 1; a < 9; a++) grid += `M${gl + a * t} ${gt}V${gt + 9 * t}M${gl} ${gt + a * t}H${gl + 9 * t}`;
+    for (let a = 1; a < bw; a++) grid += `M${gl + a * t} ${gt}V${gt + bh * t}`;
+    for (let a = 1; a < bh; a++) grid += `M${gl} ${gt + a * t}H${gl + bw * t}`;
     o += `<path d="${grid}" stroke="#e7d9c2" stroke-width="1" fill="none"/>`;
+    // 巡回猫の ルート（どこを まわるか。NN-9）
+    for (const c of level.cats) {
+      if (c.k !== 'p' || c.route.length < 2) continue;
+      const pts = c.route.map(([r, cc]) => `${gl + (cc - bc0 + 0.5) * t},${gt + (r - br0 + 0.5) * t}`);
+      if (c.loop) pts.push(pts[0]!);
+      o += `<polyline points="${pts.join(' ')}" fill="none" stroke="#8a6bd0" stroke-opacity="0.55" stroke-width="${Math.max(3, t * 0.14)}" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="${f1(t * 0.02)} ${f1(t * 0.3)}" />`;
+      o += `<circle cx="${gl + (c.route[0]![1] - bc0 + 0.5) * t}" cy="${gt + (c.route[0]![0] - br0 + 0.5) * t}" r="${f1(t * 0.1)}" fill="#8a6bd0" fill-opacity="0.6" />`;
+      const e = c.route[c.route.length - 1]!;
+      if (!c.loop) o += `<circle cx="${gl + (e[1] - bc0 + 0.5) * t}" cy="${gt + (e[0] - br0 + 0.5) * t}" r="${f1(t * 0.1)}" fill="#8a6bd0" fill-opacity="0.6" />`;
+    }
     for (let i = 0; i < 81; i++) {
+      if (!inBox(i)) continue;
       const ch = level.map[rowOf(i)]![colOf(i)]!;
       if (ch === '#') o += at(wallArt(), i);
       else if (ch === 'G') o += at(goalArt(), i, 'data-role="goal"');
@@ -192,7 +220,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     const dg = L.danger[s.sw]!;
     const asleep = s.F > 0;
     for (let i = 0; i < 81; i++)
-      if (dg[i]) mk('rect', { x: ox(i) + 1, y: oy(i) + 1, width: t - 2, height: t - 2, rx: 4, fill: asleep ? 'none' : 'url(#hatch)', stroke: '#d12f3a', 'stroke-opacity': asleep ? 0.25 : 0.7, 'stroke-width': 1.6, 'stroke-dasharray': asleep ? '4 4' : '0', 'data-role': 'danger', 'data-cell': i }, gDanger);
+      if (dg[i] && inBox(i)) mk('rect', { x: ox(i) + 1, y: oy(i) + 1, width: t - 2, height: t - 2, rx: 4, fill: asleep ? 'none' : 'url(#hatch)', stroke: '#d12f3a', 'stroke-opacity': asleep ? 0.25 : 0.7, 'stroke-width': 1.6, 'stroke-dasharray': asleep ? '4 4' : '0', 'data-role': 'danger', 'data-cell': i }, gDanger);
   };
   const facing: boolean[] = L.cats.map(() => false); // 絵は 左向き。true = 右へ 向ける
   const catSvg = (i: number, s: State, rest: boolean, flip = facing[i]!): string => {
@@ -253,11 +281,11 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     if (!h) return;
     const m = cur.m;
     // 1 段目: どの あたりか（ネズミの まわり 2 マスの はんい + 近い 猫）
-    const r0 = Math.max(0, rowOf(m) - 2);
-    const r1 = Math.min(8, rowOf(m) + 2);
-    const c0 = Math.max(0, colOf(m) - 2);
-    const c1 = Math.min(8, colOf(m) + 2);
-    mk('rect', { x: gl + c0 * t + 2, y: gt + r0 * t + 2, width: (c1 - c0 + 1) * t - 4, height: (r1 - r0 + 1) * t - 4, rx: 8, fill: 'none', stroke: HINT, 'stroke-width': 2.8, 'stroke-dasharray': '7 5', class: 'hint-ring', 'data-role': 'hint-area' }, gHint);
+    const r0 = Math.max(br0, rowOf(m) - 2);
+    const r1 = Math.min(br1, rowOf(m) + 2);
+    const c0 = Math.max(bc0, colOf(m) - 2);
+    const c1 = Math.min(bc1, colOf(m) + 2);
+    mk('rect', { x: gl + (c0 - bc0) * t + 2, y: gt + (r0 - br0) * t + 2, width: (c1 - c0 + 1) * t - 4, height: (r1 - r0 + 1) * t - 4, rx: 8, fill: 'none', stroke: HINT, 'stroke-width': 2.8, 'stroke-dasharray': '7 5', class: 'hint-ring', 'data-role': 'hint-area' }, gHint);
     L.cats.forEach((_, i) => {
       const cc = cur.cp[i]!;
       if (Math.abs(rowOf(cc) - rowOf(m)) + Math.abs(colOf(cc) - colOf(m)) <= 5) mk('circle', { cx: ox(cc) + t / 2, cy: oy(cc) + t / 2, r: t * 0.5, fill: 'none', stroke: HINT, 'stroke-width': 2.4, class: 'hint-ring', 'data-role': 'hint-cat' }, gHint);
@@ -295,18 +323,20 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   const layout = (): void => {
     const w = wrap.clientWidth - 2;
     const h = wrap.clientHeight - q('.msg-area').offsetHeight - 6;
-    t = Math.max(MIN_T, Math.min(MAX_T, Math.floor((Math.min(w, h) - PAD * 2) / 9)));
+    t = Math.max(MIN_T, Math.min(MAX_T, Math.floor(Math.min((w - PAD * 2) / bw, (h - PAD * 2) / bh))));
     gl = PAD;
     gt = PAD;
-    const Wd = gl * 2 + 9 * t;
+    const Wd = gl * 2 + bw * t;
+    const Ht = gt * 2 + bh * t;
     stage.style.width = `${Wd}px`;
-    stage.style.height = `${Wd}px`;
+    stage.style.height = `${Ht}px`;
     board.setAttribute('width', String(Wd));
-    board.setAttribute('height', String(Wd));
-    board.setAttribute('viewBox', `0 0 ${Wd} ${Wd}`);
+    board.setAttribute('height', String(Ht));
+    board.setAttribute('viewBox', `0 0 ${Wd} ${Ht}`);
     board.dataset.t = String(t);
-    board.dataset.gx = String(gl);
-    board.dataset.gy = String(gt);
+    // 測定用: 盤の (0,0) マス（切りとる前の 左上）の 位置
+    board.dataset.gx = String(gl - bc0 * t);
+    board.dataset.gy = String(gt - br0 * t);
     lastSig = '';
     redraw(false);
   };
@@ -556,7 +586,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     path = null;
     p.push(local(ev));
     const m = cur.m;
-    const d = classify(p, { t, mx: colOf(m) * t + t / 2, my: rowOf(m) * t + t / 2 });
+    const d = classify(p, { t, mx: (colOf(m) - bc0) * t + t / 2, my: (rowOf(m) - br0) * t + t / 2 });
     if (d >= 0) act(d);
   };
   const onCancel = (ev: PointerEvent): void => {

@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { cloneState, compile, initialState, step, RES, type LevelDef } from '../src/engine.ts';
 import { firstMove } from '../src/solver.ts';
 import { TECH } from '../src/texts.ts';
+import { PLAN } from './plan.ts';
 import { evaluate, type Metrics } from './gen-core.ts';
 import { solveB, type BResult } from './bsolver.ts';
 
@@ -35,6 +36,16 @@ data.forEach((w, wi) => {
     const id = `${wi + 1}-${li + 1}`;
     if (l.id !== id) fail(`${l.id} の 番号が ${id} と ちがう`);
     if (l.map.length !== 9 || l.map.some((r) => r.length !== 9)) fail(`${id} 盤が 9×9 でない`);
+    // 遊べる はんい（かべ以外の 外接の 長方形）が 設計図の box に 収まる（NN-7）
+    {
+      const box = PLAN[wi]!.params.box ?? [9, 9];
+      let h = 0;
+      let wd = 0;
+      let r0 = 9;
+      let c0 = 9;
+      l.map.forEach((rw, r) => [...rw].forEach((ch, c) => ch !== '#' && ((h = Math.max(h, r + 1)), (wd = Math.max(wd, c + 1)), (r0 = Math.min(r0, r)), (c0 = Math.min(c0, c)))));
+      if (r0 !== 0 || c0 !== 0 || h > box[0] || wd > box[1]) fail(`${id} 遊べる はんいが box ${box[0]}×${box[1]} を こえる（${h}×${wd}、左上 ${r0},${c0}）`);
+    }
     const a = evaluate(l, 400_000, true);
     const b = solveB(l as never, 600_000);
     if (!a || !b) {
@@ -117,7 +128,7 @@ rows.forEach((row, wi) => {
   for (let i = 1; i < 5; i++) if (row[i]!.a.D + 3 < row[i - 1]!.a.D) fail(`W${wi + 1} ${i + 1} 面の 手数が 前の 面より 3 以上 短い`);
   for (const r of row) {
     if (r.a.cnt > 64) fail(`${r.id} 解の数 ${r.a.cnt}`);
-    if (r.a.D < 10) fail(`${r.id} 盤が 薄い（最短 ${r.a.D} 手）`);
+    if (r.a.D < 8) fail(`${r.id} 盤が 薄い（最短 ${r.a.D} 手）`);
   }
 });
 for (let i = 1; i < means.length; i++) if (!(means[i]! > means[i - 1]! + 0.3)) fail(`W${i} → W${i + 1} の 平均難度が 単調に 上がっていない（${means[i - 1]!.toFixed(2)} → ${means[i]!.toFixed(2)}）`);

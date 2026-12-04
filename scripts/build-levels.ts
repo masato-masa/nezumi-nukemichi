@@ -5,7 +5,7 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { hash2, mulberry32 } from '../src/rng.ts';
 import { compile, type LevelDef } from '../src/engine.ts';
-import { EV_NAMES, evaluate, goalScore, makeCandidate, mutate, type Goal, type Metrics } from './gen-core.ts';
+import { EV_NAMES, evaluate, goalScore, makeCandidate, mutate, setBox, type Goal, type Metrics } from './gen-core.ts';
 import { elementOk } from './element.ts';
 import { PLAN, TECH } from './plan.ts';
 
@@ -40,6 +40,7 @@ void EV_NAMES;
 
 export function buildWorld(wi: number, K: number): { pool: Entry[]; chosen: Entry[]; relaxed: string } {
   const P = PLAN[wi]!;
+  setBox(P.params.box?.[0] ?? 9, P.params.box?.[1] ?? 9);
   const r = mulberry32(hash2(wi + 1, 20261203));
   const pool = new Map<string, Entry>();
   const addEntry = (d: LevelDef): Entry | null => {
