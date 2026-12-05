@@ -24,17 +24,20 @@ function openSheet(body: string, wire?: (root: HTMLElement, close: () => void) =
 }
 
 export function openHelpSheet(kinds = 'p'): void {
-  const cell = (kind: string, name: string, how: string): string => `<div class="lg-cell"><span class="lg-pic">${pieceSvg(kind)}</span><span class="lg-name">${name}</span><span class="lg-how">${how}</span></div>`;
-  const items = [cell('mouse', 'ネズミ', 'あなた'), cell('goal', 'チーズ', 'ここへ'), cell('p', 'じゅんかい', '決まった道を回る')];
-  if (kinds.includes('c')) items.push(cell('c', 'おいかけ', 'ネズミへ近い道で'));
-  if (kinds.includes('g')) items.push(cell('g', 'みはり', '動かない。目の線が危険'), cell('danger', 'きけん', '入ると見つかる'));
-  if (kinds.includes('s')) items.push(cell('s', 'のろま', '2 ターンに 1 回'));
-  if (kinds.includes('h')) items.push(cell('h', '穴', '同じ色へワープ'));
-  if (kinds.includes('C')) items.push(cell('C', 'チーズ（小）', '猫が 3 ターンねる'));
-  if (kinds.includes('X')) items.push(cell('X', 'スイッチ', '壁が開閉'), cell('W', 'しかけ', '壁'));
+  const row = (kind: string, name: string, how: string): string => `<li class="help-row"><span class="help-pic">${pieceSvg(kind)}</span><span><b>${name}</b>　${how}</span></li>`;
+  const rows = [row('p', 'じゅんかい猫', '決まった順路（点線）を、1ターンに1マスずつ進む。端まで行くと戻り、周回の道なら回り続ける。')];
+  if (kinds.includes('c')) rows.push(row('c', 'おいかけ猫', '毎ターン、ネズミへの最短の道を1マス進む。同じ長さの道が複数あるときは 上 → 下 → 左 → 右 の順。'));
+  if (kinds.includes('g')) rows.push(row('g', 'みはり猫', '動かない。向いた方向の直線（壁まで）が危険マスで、入ると見つかる。'));
+  if (kinds.includes('s')) rows.push(row('s', 'のろま猫', 'おいかけ猫と同じ動きを、2ターンに1回だけする。休むターンは止まっている。'));
+  const gimmick: string[] = [];
+  if (kinds.includes('h')) gimmick.push('穴は同じ色の穴へワープ');
+  if (kinds.includes('C')) gimmick.push('小さなチーズを取ると猫が3ターンねむる');
+  if (kinds.includes('X')) gimmick.push('スイッチでかべが開閉する');
   openSheet(
     `<h2 class="sheet-title">遊び方</h2>
      <ul class="help-list" style="list-style:none;padding-left:0"><li>ネズミが1手動くたびに猫も1手動きます。猫に捕まらずチーズまで行こう。</li></ul>
+     <ul class="help-list help-cats" style="list-style:none;padding-left:0">${rows.join('')}</ul>
+     ${gimmick.length ? `<p class="help-extra">${gimmick.join('。')}。</p>` : ''}
      <button class="sheet-btn sheet-close" type="button">閉じる</button>`,
   );
 }
