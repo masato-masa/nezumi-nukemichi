@@ -33,14 +33,8 @@ export function openHelpSheet(kinds = 'p'): void {
   if (kinds.includes('C')) items.push(cell('C', 'チーズ（小）', '猫が 3 ターン ねる'));
   if (kinds.includes('X')) items.push(cell('X', 'スイッチ', 'かべが 開閉'), cell('W', 'しかけ', 'かべ'));
   openSheet(
-    `<h2 class="sheet-title">遊びかた</h2>
-     <ul class="help-list">
-       <li>ネズミが <b>1 手</b> 動くたびに、猫も <b>1 手</b> 動く。<b>チーズ</b>まで 行けば クリア。</li>
-       <li><b>タップ</b>（行きたい 向き）か <b>スワイプ</b>で 1 マス。その場で 待つなら <b>まつ</b>。</li>
-       <li>猫の <b>矢印</b>は つぎの 動き。おいかけ猫の 矢印は「待った とき」の 動き。</li>
-       <li>同じ マスに なる・すれちがう・見張りの <b>線</b>に 入る と つかまる。</li>
-     </ul>
-     <div class="lg-grid">${items.join('')}</div>
+    `<h2 class="sheet-title">遊び方</h2>
+     <ul class="help-list" style="list-style:none;padding-left:0"><li>ネズミが1手動くたびに猫も1手動きます。猫に捕まらずチーズまで行こう。</li></ul>
      <button class="sheet-btn sheet-close" type="button">とじる</button>`,
   );
 }
