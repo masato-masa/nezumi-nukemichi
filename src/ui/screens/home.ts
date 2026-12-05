@@ -15,10 +15,10 @@ export function renderHome(root: HTMLElement, deps: Deps): () => void {
         <div class="home">
           <div class="home-hero">${heroHtml()}</div>
           <h1 class="home-title">ねずみのぬけみち</h1>
-          <p class="home-sub">猫の 動きを 読んで、チーズへ ぬけよう</p>
+          <p class="home-sub">猫の動きを読んで、チーズへぬけよう</p>
           <div class="home-buttons">
-            <button class="home-btn primary resume-btn" type="button">${total > 0 ? 'つづきから' : 'はじめる'}</button>
-            <button class="home-btn select-btn" type="button">ステージをえらぶ</button>
+            <button class="home-btn primary resume-btn" type="button">${total > 0 ? '続きから' : '始める'}</button>
+            <button class="home-btn select-btn" type="button">ステージを選ぶ</button>
           </div>
         </div>
         <button class="dev-pill" type="button">テスト用</button>

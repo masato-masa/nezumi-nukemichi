@@ -17,7 +17,7 @@ const PAD = 4;
 const SVGNS = 'http://www.w3.org/2000/svg';
 const HINT = '#ff7a00';
 const ARROW = ['↑', '↓', '←', '→'];
-const DIRNAME = ['うえ', 'した', 'ひだり', 'みぎ'];
+const DIRNAME = ['うえ', 'した', '左', '右'];
 
 export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () => void {
   const def = getLevel(levelId);
@@ -98,37 +98,37 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     <div class="app game-screen" data-level="${level.id}">
       <header class="header">
         <div class="header-row">
-          <div class="header-left"><button class="icon-btn back-btn" type="button" aria-label="もどる">${iconBack()}</button></div>
+          <div class="header-left"><button class="icon-btn back-btn" type="button" aria-label="戻る">${iconBack()}</button></div>
           <h1 class="title">ステージ ${level.id}</h1>
           <div class="header-actions">
             <button class="icon-btn help-btn" type="button" aria-label="遊びかた">${iconHelp()}</button>
             <button class="icon-btn settings-btn" type="button" aria-label="設定">${iconGear()}</button>
           </div>
         </div>
-        <div class="status-bar"><span class="stat" aria-label="手数"><span class="stat-label">てすう</span><span class="stat-num moves-now">0</span></span><span class="stat sleepy" hidden><span class="stat-label">ねむり あと</span><span class="stat-num sleep-now">0</span></span></div>
+        <div class="status-bar"><span class="stat" aria-label="手数"><span class="stat-label">手数</span><span class="stat-num moves-now">0</span></span><span class="stat sleepy" hidden><span class="stat-label">ねむりあと</span><span class="stat-num sleep-now">0</span></span></div>
       </header>
-      <div class="board-wrap"><div class="stage"><svg class="board" xmlns="${SVGNS}" role="img" aria-label="盤。タップかスワイプでネズミを 1 マス 動かす"></svg></div>
+      <div class="board-wrap"><div class="stage"><svg class="board" xmlns="${SVGNS}" role="img" aria-label="盤。タップかスワイプでネズミを 1 マス動かす"></svg></div>
         <div class="msg-area"><p class="msg" aria-live="polite"></p>
-          <div class="fail-bar" hidden><button class="fail-btn undo1" type="button">ひとつ もどる</button><button class="fail-btn quiet restart1" type="button">はじめから</button></div>
+          <div class="fail-bar" hidden><button class="fail-btn undo1" type="button">一つ戻る</button><button class="fail-btn quiet restart1" type="button">最初から</button></div>
         </div>
       </div>
       <footer class="dock">
         <div class="footer tools">
-          <button class="tool undo-btn" type="button" aria-label="ひとつもどす" disabled>${iconUndo()}</button>
+          <button class="tool undo-btn" type="button" aria-label="一つ戻す" disabled>${iconUndo()}</button>
           <button class="wait-btn" type="button" aria-label="まつ（その場で 1 ターン）"><span class="wait-z">…</span>まつ</button>
-          <button class="tool retry-btn" type="button" aria-label="はじめから">${iconReset()}</button>
+          <button class="tool retry-btn" type="button" aria-label="最初から">${iconReset()}</button>
           <button class="tool hint-btn" type="button" aria-label="ヒント">${iconHint()}</button>
         </div>
       </footer>
       <div class="overlay game-message" hidden>
         <div class="sheet message-card">
           <img class="message-mouse" src="${import.meta.env.BASE_URL}art/mouse-win.webp" alt="" width="120" height="120" />
-          <p class="message-title">チーズに とどいた！</p>
+          <p class="message-title">チーズにとどいた！</p>
           <p class="message-stars"></p>
           <p class="message-sub"></p>
           <div class="message-buttons">
-            <button class="sheet-btn next-btn" type="button">つぎへ</button>
-            <button class="sheet-btn quiet again-btn" type="button">もういちど</button>
+            <button class="sheet-btn next-btn" type="button">次へ</button>
+            <button class="sheet-btn quiet again-btn" type="button">もう一度</button>
             <button class="sheet-btn quiet select-btn" type="button">ステージへ</button>
           </div>
         </div>
@@ -386,7 +386,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     overlayTimer = window.setTimeout(() => {
       if (disposed) return;
       q('.message-stars').innerHTML = stars(stn);
-      q('.message-sub').textContent = `${acts.length} 手（さいたん ${level.best} 手）${hintsUsed ? `・ヒント ${hintsUsed} 回` : '・ヒントなし'}`;
+      q('.message-sub').textContent = `${acts.length} 手（最短 ${level.best} 手）${hintsUsed ? `・ヒント ${hintsUsed} 回` : '・ヒントなし'}`;
       q('.game-message').hidden = false;
     }, noMotion ? 300 : 1100);
   };
@@ -425,7 +425,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       failed = { s: o.s, res: o.res };
       sfx.caught();
       redraw(true);
-      setMsg(o.res === RES.SEEN ? '見張りに 見つかった！' : o.res === RES.SWAP ? 'すれちがって つかまった！' : 'つかまった！', true);
+      setMsg(o.res === RES.SEEN ? '見張りに見使った！' : o.res === RES.SWAP ? 'すれちがってつかまった！' : 'つかまった！', true);
       failBar.hidden = false;
       msgEl.hidden = true;
       return;
@@ -523,7 +523,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   const doHint = (): void => {
     if (cleared) return;
     if (failed) {
-      setMsg('まず「ひとつ もどる」を おそう', true, 3000);
+      setMsg('まず「一つ戻る」をおそう', true, 3000);
       return;
     }
     if (curHint && curHint.stage === 1) {
@@ -536,14 +536,14 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       return;
     }
     clearHint();
-    setMsg('かんがえ中…', true);
+    setMsg('考え中…', true);
     later(() => {
       const fm = firstMove(L, cur);
       hintsUsed++;
       sfx.hint();
       persist();
       if (!fm) {
-        setMsg('このままでは つんでいる。「ひとつ もどる」で もどろう', true);
+        setMsg('このままではつんでいる。「一つ戻る」でもどろう', true);
         undoBtn.classList.add('need');
         later(() => undoBtn.classList.remove('need'), 2500);
         return;

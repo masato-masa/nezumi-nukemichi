@@ -72,6 +72,6 @@ export function heroHtml(): string {
     s(catArt('p', { flip: true }), 200, 6, 1, 'hero-cat') + s(catArt('c'), 6, 200, 1, 'hero-cat2') +
     s(mouseArt(), -4, 90, 1.2, 'hero-mouse') + s(goalArt(), 200, 200, 1, 'hero-goal') +
     `<path d="M70 218 Q110 262 150 252 Q180 252 198 240" fill="none" stroke="#ff9d2e" stroke-width="5" stroke-linecap="round" stroke-dasharray="2 12"/>`;
-  return `<div class="hero" role="img" aria-label="ネズミが 猫を よけて チーズへ むかう 絵"><svg class="hero-svg" viewBox="0 0 300 300">${body}</svg></div>`;
+  return `<div class="hero" role="img" aria-label="ネズミが猫をよけてチーズへむかう絵"><svg class="hero-svg" viewBox="0 0 300 300">${body}</svg></div>`;
 }
 export const FONT_FAMILY = FONT;
