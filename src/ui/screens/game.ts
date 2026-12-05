@@ -1,5 +1,5 @@
 import { EV, RES, WAIT, cloneState, colOf, compile, initialState, legal, previewCats, rowOf, step, type CatMove, type State } from '../../engine.ts';
-import { getLevel, nextLevelId, worldIndexOf } from '../../levels.ts';
+import { getLevel, nextLevelId, worldIndexOf, ALL_LEVELS } from '../../levels.ts';
 import { firstMove } from '../../solver.ts';
 import { TECH, WORLD_TEXT } from '../../texts.ts';
 import { CAT_COLORS, FLOOR, HOLE_COLORS, INK, catArt, type MouseMood, cheeseArt, gateArt, goalArt, holeArt, mouseArt, switchArt, wallArt } from '../art.ts';
@@ -9,6 +9,9 @@ import { sfx } from '../sfx.ts';
 import { classify, type Pt } from '../touch.ts';
 import type { Deps } from '../types.ts';
 
+
+/** 画面の見出し用: 全ステージを通した番号（1 始まり） */
+const stageNo = (id: string): number => ALL_LEVELS.findIndex((l) => l.id === id) + 1;
 const stars = (n: number): string => [0, 1, 2].map((i) => `<span class="star${i < n ? ' on' : ''}">★</span>`).join('');
 const reduced = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const MAX_T = 62;
@@ -99,7 +102,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       <header class="header">
         <div class="header-row">
           <div class="header-left"><button class="icon-btn back-btn" type="button" aria-label="戻る">${iconBack()}</button></div>
-          <h1 class="title">ステージ ${level.id}</h1>
+          <h1 class="title">ステージ ${stageNo(level.id)}</h1>
           <div class="header-actions">
             <button class="icon-btn help-btn" type="button" aria-label="遊びかた">${iconHelp()}</button>
             <button class="icon-btn settings-btn" type="button" aria-label="設定">${iconGear()}</button>
