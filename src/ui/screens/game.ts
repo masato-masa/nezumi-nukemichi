@@ -2,11 +2,12 @@ import { EV, RES, WAIT, cloneState, colOf, compile, initialState, legal, preview
 import { getLevel, nextLevelId, worldIndexOf, ALL_LEVELS } from '../../levels.ts';
 import { firstMove } from '../../solver.ts';
 import { TECH, WORLD_TEXT } from '../../texts.ts';
-import { CAT_COLORS, FLOOR, HOLE_COLORS, INK, catArt, type MouseMood, cheeseArt, gateArt, goalArt, holeArt, mouseArt, switchArt, wallArt } from '../art.ts';
+import { CAT_COLORS, HOLE_COLORS, INK, catArt, pieceSvg, type MouseMood, cheeseArt, gateArt, goalArt, holeArt, mouseArt, switchArt, wallArt } from '../art.ts';
 import { iconBack, iconGear, iconHelp, iconHint, iconReset, iconUndo } from '../icons.ts';
 import { openHelpSheet, openSettingsSheet } from '../sheets.ts';
 import { sfx } from '../sfx.ts';
 import { classify, type Pt } from '../touch.ts';
+import { INTRO, ROOMS } from '../theme.ts';
 import type { Deps } from '../types.ts';
 
 
@@ -14,7 +15,7 @@ import type { Deps } from '../types.ts';
 const stageNo = (id: string): number => ALL_LEVELS.findIndex((l) => l.id === id) + 1;
 const stars = (n: number): string => [0, 1, 2].map((i) => `<span class="star${i < n ? ' on' : ''}">★</span>`).join('');
 const reduced = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-const MAX_T = 62;
+const MAX_T = 80;
 const MIN_T = 22;
 const PAD = 4;
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -35,6 +36,8 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   const next = nextLevelId(level.id);
   const noMotion = reduced();
   const tech = TECH[level.tech]!;
+  const room = ROOMS[wi] ?? ROOMS[0]!;
+  const worldSize = ALL_LEVELS.filter((l) => worldIndexOf(l.id) === wi).length;
 
   // ---- 状態 ----
   let cur: State = initialState(L);
@@ -50,6 +53,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   let hintTimer = 0;
   let noteTimer = 0;
   let overlayTimer = 0;
+  let introClose: (() => void) | null = null;
   let t = 36;
   let gl = PAD;
   let gt = PAD;
@@ -98,7 +102,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
 
   // ---- DOM ----
   root.innerHTML = `
-    <div class="app game-screen" data-level="${level.id}">
+    <div class="app game-screen" data-level="${level.id}" data-world="${wi + 1}" style="--room-bg:${room.bg};--room-frame:${room.frame}">
       <header class="header">
         <div class="header-row">
           <div class="header-left"><button class="icon-btn back-btn" type="button" aria-label="戻る">${iconBack()}</button></div>
@@ -108,7 +112,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
             <button class="icon-btn settings-btn" type="button" aria-label="設定">${iconGear()}</button>
           </div>
         </div>
-        <div class="status-bar"><span class="stat" aria-label="手数"><span class="stat-label">手数</span><span class="stat-num moves-now">0</span></span><span class="stat sleepy" hidden><span class="stat-label">ねむりあと</span><span class="stat-num sleep-now">0</span></span></div>
+        <div class="status-bar"><span class="stat room-tag" aria-label="場所"><span class="room-name">${room.name}</span><span class="stat-label">${li + 1}/${worldSize}</span></span><span class="stat" aria-label="手数"><span class="stat-label">手数</span><span class="stat-num moves-now">0</span></span><span class="stat best-stat" aria-label="最短の手数"><span class="stat-label">最短</span><span class="stat-num">${level.best}</span></span><span class="stat sleepy" hidden><span class="stat-label">ねむりあと</span><span class="stat-num sleep-now">0</span></span></div>
       </header>
       <div class="board-wrap"><div class="stage"><svg class="board" xmlns="${SVGNS}" role="img" aria-label="盤。タップかスワイプでネズミを 1 マス動かす"></svg></div>
         <div class="msg-area"><p class="msg" aria-live="polite"></p>
@@ -127,6 +131,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
         <div class="sheet message-card">
           <img class="message-mouse" src="${import.meta.env.BASE_URL}art/mouse-win.webp" alt="" width="120" height="120" />
           <p class="message-title">チーズにとどいた！</p>
+          <p class="message-best" hidden>最短！</p>
           <p class="message-stars"></p>
           <p class="message-sub"></p>
           <div class="message-buttons">
@@ -161,9 +166,11 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   defs.innerHTML = `<pattern id="hatch" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="10" height="10" fill="#e5484d" fill-opacity="0.22"/><path d="M0 0 V10" stroke="#d12f3a" stroke-width="3" stroke-opacity="0.55"/></pattern><marker id="ah" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="context-stroke"/></marker>`;
   const gStatic = mk('g', { class: 'l-static', 'pointer-events': 'none' }, board);
   const gDanger = mk('g', { class: 'l-danger', 'pointer-events': 'none' }, board);
+  const gMoves = mk('g', { class: 'l-moves', 'pointer-events': 'none' }, board);
   const gGhost = mk('g', { class: 'l-ghost', 'pointer-events': 'none' }, board);
   const gAct = mk('g', { class: 'l-act', 'pointer-events': 'none' }, board);
   const gHint = mk('g', { class: 'l-hint', 'pointer-events': 'none' }, board);
+  const gMark = mk('g', { class: 'l-mark', 'pointer-events': 'none' }, board);
   const f1 = (n: number): number => Math.round(n * 10) / 10;
   const ox = (i: number): number => gl + (colOf(i) - bc0) * t;
   const oy = (i: number): number => gt + (rowOf(i) - br0) * t;
@@ -181,17 +188,31 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   let lastSig = '';
   const place = (g: SVGGElement, cell: number, delay: number, animate: boolean): void => {
     g.style.transition = animate && !noMotion ? `transform 0.18s cubic-bezier(0.34, 1.4, 0.5, 1) ${delay}s` : 'none';
+    const moved = g.dataset.cell !== undefined && g.dataset.cell !== String(cell);
     g.style.transform = `translate(${ox(cell)}px, ${oy(cell)}px)`;
     g.dataset.cell = String(cell);
+    if (animate && moved && !noMotion) {
+      const inn = g.firstElementChild as SVGGElement | null;
+      if (inn) {
+        inn.classList.remove('hop');
+        void inn.getBoundingClientRect();
+        inn.style.animationDelay = `${delay}s`;
+        inn.classList.add('hop');
+      }
+    }
   };
 
   // ---- 描く ----
   const drawStatic = (s: State): void => {
-    let o = `<rect x="${gl - 1}" y="${gt - 1}" width="${bw * t + 2}" height="${bh * t + 2}" rx="6" fill="${FLOOR}"/>`;
+    let o = `<rect x="${gl - 1}" y="${gt - 1}" width="${bw * t + 2}" height="${bh * t + 2}" rx="6" fill="${room.a}"/>`;
+    // 床は 部屋の 2 色の 市松（マスを 数えやすく する）
+    let chk = '';
+    for (let r = 0; r < bh; r++) for (let c = 0; c < bw; c++) if ((r + c) % 2) chk += `M${gl + c * t} ${gt + r * t}h${t}v${t}h${-t}Z`;
+    o += `<path d="${chk}" fill="${room.b}"/>`;
     let grid = '';
     for (let a = 1; a < bw; a++) grid += `M${gl + a * t} ${gt}V${gt + bh * t}`;
     for (let a = 1; a < bh; a++) grid += `M${gl} ${gt + a * t}H${gl + bw * t}`;
-    o += `<path d="${grid}" stroke="#e7d9c2" stroke-width="1" fill="none"/>`;
+    o += `<path d="${grid}" stroke="${room.line}" stroke-width="1" fill="none"/>`;
     // 巡回猫の ルート（どこを まわるか。NN-9）
     for (const c of level.cats) {
       if (c.k !== 'p' || c.route.length < 2) continue;
@@ -277,6 +298,43 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       mk('polygon', { points: `${ex},${ey} ${ex - ux * hw * 1.6 - uy * hw},${ey - uy * hw * 1.6 + ux * hw} ${ex - ux * hw * 1.6 + uy * hw},${ey - uy * hw * 1.6 - ux * hw}`, fill: col, stroke: INK, 'stroke-width': 1, 'stroke-linejoin': 'round', class: 'cat-arrow' }, gGhost);
     });
   };
+  // ネズミが 動ける となりの マス（足あとの 印）。安全かどうかは 出さない
+  const drawMoves = (): void => {
+    gMoves.replaceChildren();
+    if (failed || cleared) return;
+    const m = cur.m;
+    for (let a = 0; a < 4; a++) {
+      if (!legal(L, cur, a)) continue;
+      const n = L.nb[m * 4 + a]!;
+      if (n < 0) continue;
+      const cx = ox(n) + t / 2;
+      const cy = oy(n) + t / 2;
+      const g = mk('g', { class: 'move-dot', 'data-role': 'move', 'data-cell': n }, gMoves);
+      const r = Math.max(2.2, t * 0.055);
+      const dx = [0, 0, -1, 1][a]!;
+      const dy = [-1, 1, 0, 0][a]!;
+      // 進む 向きに ならぶ 2 つの 足あと
+      mk('circle', { cx: cx - dx * t * 0.12 - dy * t * 0.07, cy: cy - dy * t * 0.12 - dx * t * 0.07, r, fill: INK, 'fill-opacity': 0.3 }, g);
+      mk('circle', { cx: cx + dx * t * 0.12 + dy * t * 0.07, cy: cy + dy * t * 0.12 + dx * t * 0.07, r, fill: INK, 'fill-opacity': 0.3 }, g);
+    }
+  };
+  // つかまった ときの「！」
+  const drawMarks = (): void => {
+    gMark.replaceChildren();
+    if (!failed) return;
+    const s = failed.s;
+    const near = L.cats.map((_, i) => i).filter((i) => Math.abs(rowOf(s.cp[i]!) - rowOf(s.m)) + Math.abs(colOf(s.cp[i]!) - colOf(s.m)) <= 1);
+    const who = failed.res === RES.SEEN ? L.cats.map((c, i) => (c.k === 'g' ? i : -1)).filter((i) => i >= 0) : near;
+    for (const i of who) {
+      const c = s.cp[i]!;
+      const x = ox(c) + t * 0.78;
+      const y = oy(c) + t * 0.08;
+      const g = mk('g', { class: 'catch-mark', 'data-role': 'catch' }, gMark);
+      mk('circle', { cx: x, cy: y + t * 0.1, r: t * 0.17, fill: '#e5484d', stroke: '#fff', 'stroke-width': Math.max(1.5, t * 0.04) }, g);
+      const tx = mk('text', { x, y: y + t * 0.18, 'text-anchor': 'middle', 'font-size': t * 0.24, 'font-weight': 900, fill: '#fff' }, g);
+      tx.textContent = '！';
+    }
+  };
   const drawHint = (): void => {
     gHint.replaceChildren();
     waitBtn.classList.remove('glow');
@@ -299,6 +357,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       mk('circle', { cx: ox(m) + t / 2, cy: oy(m) + t / 2, r: t * 0.46, fill: HINT, 'fill-opacity': 0.25, stroke: HINT, 'stroke-width': 3, class: 'hint-ring', 'data-role': 'hint-wait' }, gHint);
       waitBtn.classList.add('glow');
     } else {
+      gMoves.querySelector(`[data-cell="${h.dest}"]`)?.remove();
       mk('rect', { x: ox(h.dest) + 1.5, y: oy(h.dest) + 1.5, width: t - 3, height: t - 3, rx: Math.max(3, t * 0.14), fill: HINT, 'fill-opacity': 0.3, stroke: HINT, 'stroke-width': 2.8, class: 'hint-ring', 'data-role': 'hint-ans', 'data-cell': h.dest }, gHint);
       const tx = mk('text', { x: ox(h.dest) + t / 2, y: oy(h.dest) + t * 0.68, 'text-anchor': 'middle', 'font-size': t * 0.56, 'font-weight': 800, fill: HINT, class: 'hint-ring' }, gHint);
       tx.textContent = ARROW[h.a]!;
@@ -312,7 +371,9 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       drawStatic(s);
     }
     drawDanger(s);
+    drawMoves();
     drawActors(s, animate, false);
+    drawMarks();
     drawGhosts(s);
     drawHint();
     movesEl.textContent = String(acts.length);
@@ -374,6 +435,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     redraw(true);
     board.classList.add('solved');
     root.classList.add('is-cleared');
+    if (!noMotion) mouseIn.classList.add('win-hop');
     later(() => sfx.clear(), noMotion ? 0 : 300);
     if (!noMotion) {
       for (let i = 0; i < 14; i++) {
@@ -389,6 +451,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     overlayTimer = window.setTimeout(() => {
       if (disposed) return;
       q('.message-stars').innerHTML = stars(stn);
+      q('.message-best').hidden = acts.length > level.best;
       q('.message-sub').textContent = `${acts.length} 手（最短 ${level.best} 手）${hintsUsed ? `・ヒント ${hintsUsed} 回` : '・ヒントなし'}`;
       q('.game-message').hidden = false;
     }, noMotion ? 300 : 1100);
@@ -428,7 +491,17 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       failed = { s: o.s, res: o.res };
       sfx.caught();
       redraw(true);
-      setMsg(o.res === RES.SEEN ? '見張りに見使った！' : o.res === RES.SWAP ? 'すれちがってつかまった！' : 'つかまった！', true);
+      if (!noMotion) {
+        stage.classList.remove('caught');
+        void stage.offsetWidth;
+        stage.classList.add('caught');
+      }
+      try {
+        navigator.vibrate?.(70);
+      } catch {
+        /* 無視 */
+      }
+      setMsg(o.res === RES.SEEN ? '見張りに見つかった！' : o.res === RES.SWAP ? 'すれちがってつかまった！' : 'つかまった！', true);
       failBar.hidden = false;
       msgEl.hidden = true;
       return;
@@ -446,6 +519,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     clearHint();
     if (failed) {
       failed = null;
+      stage.classList.remove('caught');
       hideFail();
     } else if (hist.length) {
       cur = hist.pop()!;
@@ -486,6 +560,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     if (!acts.length && !failed) return;
     stash = { hist: hist.slice(), acts: acts.slice() };
     failed = null;
+    stage.classList.remove('caught');
     hideFail();
     hist = [];
     acts = [];
@@ -559,6 +634,45 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       armHint();
     }, 20);
   };
+
+  // ---- ワールドの 紹介（1 面目を はじめて 開いた とき 1 回だけ）----
+  function showIntro(): void {
+    const key = 'nezumi:intro:v1';
+    let seen: string[] = [];
+    try {
+      seen = JSON.parse(localStorage.getItem(key) ?? '[]') as string[];
+    } catch {
+      seen = [];
+    }
+    if (seen.includes(String(wi + 1))) return;
+    const it = INTRO[wi];
+    if (!it) return;
+    const ov = document.createElement('div');
+    ov.className = 'overlay intro-overlay';
+    ov.innerHTML = `<div class="sheet intro-card"><p class="intro-room">${room.name}</p><div class="intro-pic">${pieceSvg(it.kind)}</div><h2 class="sheet-title">${it.title}</h2><p class="intro-text">${it.text}</p><button class="sheet-btn intro-ok" type="button">わかった</button></div>`;
+    document.body.appendChild(ov);
+    const close = (): void => {
+      ov.remove();
+      document.removeEventListener('keydown', onEsc);
+      try {
+        localStorage.setItem(key, JSON.stringify([...seen, String(wi + 1)]));
+      } catch {
+        /* 無視 */
+      }
+    };
+    const onEsc = (ev: KeyboardEvent): void => {
+      if (ev.key === 'Escape' || ev.key === 'Enter') close();
+    };
+    document.addEventListener('keydown', onEsc);
+    ov.addEventListener('click', (ev) => {
+      const t2 = ev.target as HTMLElement;
+      if (t2 === ov || t2.closest('.intro-ok')) {
+        sfx.back();
+        close();
+      }
+    });
+    introClose = (): void => ov.remove();
+  }
 
   // ---- ポインタ ----（判定は ui/touch.ts。測定は scripts/touch-sim.ts）
   let path: Pt[] | null = null;
@@ -660,11 +774,13 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   ro.observe(wrap);
   layout();
   setMsg(baseMsg());
+  if (li === 0 && !cleared && !deps.store.isCleared(level.id)) showIntro();
   void legal;
   void HOLE_COLORS;
 
   return () => {
     disposed = true;
+    introClose?.();
     stopHold();
     window.clearTimeout(hintTimer);
     window.clearTimeout(noteTimer);
