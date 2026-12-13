@@ -1,3 +1,4 @@
+import { ALL_LEVELS } from '../../levels.ts';
 import { heroHtml } from '../art.ts';
 import { iconGear } from '../icons.ts';
 import { openDevSheet, openSettingsSheet } from '../sheets.ts';
@@ -7,6 +8,8 @@ export function renderHome(root: HTMLElement, deps: Deps): () => void {
   const { store } = deps;
   const draw = (): void => {
     const total = store.total();
+    // 続きの 行き先を 見せる（にゃんどくと 同じ。shared-ui の .home-btn-sub）
+    const nextNo = ALL_LEVELS.findIndex((l) => l.id === store.firstUncleared()) + 1;
     root.innerHTML = `
       <div class="app app-home home-screen">
         <div class="home-top">
@@ -16,7 +19,7 @@ export function renderHome(root: HTMLElement, deps: Deps): () => void {
           <div class="home-hero">${heroHtml()}</div>
           <h1 class="home-title">ねずみのぬけみち</h1>
           <div class="home-buttons">
-            <button class="home-btn primary resume-btn" type="button">${total > 0 ? '続きから' : '始める'}</button>
+            <button class="home-btn primary resume-btn" type="button">${total > 0 ? `続きから<span class="home-btn-sub">ステージ ${nextNo}</span>` : '始める'}</button>
             <button class="home-btn select-btn" type="button">ステージを選ぶ</button>
           </div>
         </div>
