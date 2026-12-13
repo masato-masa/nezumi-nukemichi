@@ -10,5 +10,15 @@ assets-src/
 *.tmp.png
 .tmp/
 .dev.tmp.log
-.claude/
 build/
+
+# Claude Code Game Studios (local only)
+.claude/settings.local.json
+CLAUDE.local.md
+project.local.yaml
+production/session-logs/
+production/session-state/
+.scratch/
+.claude/agent-memory/
+.claude/worktrees/
+docs/consistency-failures.md
