@@ -5,7 +5,7 @@ export const INK = '#3b2a3c';
 export const FLOOR = '#fbf3e6';
 export const HOLE_COLORS: Record<string, string> = { a: '#2fa29a', b: '#d9709a', c: '#e0a93a', d: '#6b8fd9' };
 export const CAT_COLORS = { p: '#b08a5a', c: '#ea8a5f', g: '#6b5f70', s: '#8f98a8' } as const;
-export const CAT_NAMES = { p: 'じゅんかいねこ', c: 'おいかけねこ', g: 'みはりねこ', s: 'のろまねこ' } as const;
+export const CAT_NAMES = { p: '巡回猫', c: '追いかけ猫', g: '見張り猫', s: 'のろま猫' } as const;
 const FONT = "'Noto Sans JP','Yu Gothic',Arial,sans-serif";
 const BASE = import.meta.env.BASE_URL;
 

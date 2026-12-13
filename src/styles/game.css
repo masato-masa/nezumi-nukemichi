@@ -151,7 +151,7 @@
   color: var(--title);
 }
 .msg.note {
-  color: #a8651a;
+  color: #8f5512;
   font-weight: 700;
 }
 
@@ -224,7 +224,7 @@
 }
 .message-sub {
   margin: 2px 0 12px;
-  color: var(--muted);
+  color: var(--pill-fg);
   font-size: 13px;
 }
 .message-sub:empty {
@@ -394,7 +394,7 @@
   display: none;
 }
 .fail-btn {
-  height: 40px;
+  height: 44px;
   padding: 0 16px;
   border: 0;
   border-radius: 20px;
@@ -419,7 +419,7 @@
   top: -8px;
   padding: 3px 6px;
   border-radius: 9px;
-  background: #ff7a00;
+  background: #b85400;
   color: #fff;
   font: 800 10px/1 var(--font);
   box-shadow: 0 1px 4px rgb(75 68 112 / 0.3);
@@ -507,7 +507,7 @@
   filter: brightness(0.78);
 }
 .best-stat .stat-num {
-  color: var(--muted);
+  color: var(--pill-fg);
 }
 
 /* 動ける マスの 足あと */
@@ -599,7 +599,7 @@
   align-self: center;
   padding: 4px 12px;
   border-radius: 999px;
-  background: #ff9d2e;
+  background: #b85400;
   color: #fff;
   font: 800 13px/1 var(--font);
   animation: bounce 600ms 600ms cubic-bezier(0.34, 1.7, 0.5, 1) both;
@@ -616,7 +616,7 @@
   margin: 0;
   font-size: 12px;
   font-weight: 700;
-  color: var(--muted);
+  color: var(--pill-fg);
   letter-spacing: 0.1em;
 }
 .intro-pic {
@@ -648,4 +648,64 @@
   .intro-pic {
     animation: none !important;
   }
+}
+
+/* つかまった わけ（盤の 上に 重ねる。盤は 動かさない）2026-12-13 */
+.caught-why {
+  position: absolute;
+  left: 50%;
+  top: 8px;
+  z-index: 11;
+  transform: translateX(-50%);
+  max-width: calc(100% - 16px);
+  width: max-content;
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgb(59 42 60 / 0.88);
+  color: #fff;
+  font: 800 12.5px/1.3 var(--font);
+  text-align: center;
+  pointer-events: none;
+  animation: why-in 0.25s ease-out both;
+}
+@keyframes why-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
+}
+.fail-btn.need {
+  animation: pulse 0.9s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .caught-why {
+    animation: none;
+  }
+  /* 動きを 止めても どこを 押すか わかるよう、光る 代わりに 太い 輪 */
+  .wait-btn.glow,
+  .fail-btn.need,
+  .tool.need {
+    animation: none !important;
+    box-shadow: 0 0 0 4px #b85400;
+  }
+}
+
+/* 遊び方は 本文 全体で 1 つの スクロール（見出しと 閉じるは 常に 見える） */
+.sheet > .help-body {
+  flex-shrink: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  text-align: left;
+}
+.help-body .help-list {
+  overflow: visible;
+}
+.help-h {
+  margin: 14px 0 6px;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--title);
 }

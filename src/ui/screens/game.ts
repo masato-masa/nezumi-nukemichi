@@ -1,8 +1,8 @@
-import { EV, RES, WAIT, cloneState, colOf, compile, initialState, legal, previewCats, rowOf, step, type CatMove, type State } from '../../engine.ts';
+import { EV, RES, WAIT, colOf, compile, initialState, legal, previewCats, rowOf, step, type CatMove, type State } from '../../engine.ts';
 import { getLevel, nextLevelId, worldIndexOf, ALL_LEVELS } from '../../levels.ts';
 import { firstMove } from '../../solver.ts';
 import { TECH, WORLD_TEXT } from '../../texts.ts';
-import { CAT_COLORS, HOLE_COLORS, INK, catArt, pieceSvg, type MouseMood, cheeseArt, gateArt, goalArt, holeArt, mouseArt, switchArt, wallArt } from '../art.ts';
+import { CAT_COLORS, INK, catArt, pieceSvg, type MouseMood, cheeseArt, gateArt, goalArt, holeArt, mouseArt, switchArt, wallArt } from '../art.ts';
 import { iconBack, iconGear, iconHelp, iconHint, iconReset, iconUndo } from '../icons.ts';
 import { openHelpSheet, openSettingsSheet } from '../sheets.ts';
 import { sfx } from '../sfx.ts';
@@ -13,7 +13,7 @@ import type { Deps } from '../types.ts';
 
 /** 画面の見出し用: 全ステージを通した番号（1 始まり） */
 const stageNo = (id: string): number => ALL_LEVELS.findIndex((l) => l.id === id) + 1;
-const stars = (n: number): string => [0, 1, 2].map((i) => `<span class="star${i < n ? ' on' : ''}">★</span>`).join('');
+const stars = (n: number): string => [0, 1, 2].map((i) => `<span class="star${i < n ? ' on' : ''}" aria-hidden="true">${i < n ? '★' : '☆'}</span>`).join('');
 const reduced = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const MAX_T = 80;
 const MIN_T = 22;
@@ -21,7 +21,9 @@ const PAD = 4;
 const SVGNS = 'http://www.w3.org/2000/svg';
 const HINT = '#ff7a00';
 const ARROW = ['↑', '↓', '←', '→'];
-const DIRNAME = ['うえ', 'した', '左', '右'];
+const DIRNAME = ['上', '下', '左', '右'];
+/** つかまった わけ（ルールを 教える ことば） */
+const WHY: Record<number, string> = { 2: '猫と同じマスになってつかまった', 3: '見張り猫の赤い線に入って見つかった', 4: '猫とすれちがってつかまった（入れ替わりもアウト）' };
 
 export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () => void {
   const def = getLevel(levelId);
@@ -50,7 +52,8 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   let disposed = false;
   let hintsUsed = 0;
   let curHint: { a: number; stage: 1 | 2; ev: number; dest: number; wait: boolean } | null = null;
-  let hintTimer = 0;
+  let hintBusy = false;
+  const hintCache = new Map<string, { a: number; len: number } | null>();
   let noteTimer = 0;
   let overlayTimer = 0;
   let introClose: (() => void) | null = null;
@@ -112,25 +115,26 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
             <button class="icon-btn settings-btn" type="button" aria-label="設定">${iconGear()}</button>
           </div>
         </div>
-        <div class="status-bar"><span class="stat room-tag" aria-label="場所"><span class="room-name">${room.name}</span><span class="stat-label">${li + 1}/${worldSize}</span></span><span class="stat" aria-label="手数"><span class="stat-label">手数</span><span class="stat-num moves-now">0</span></span><span class="stat best-stat" aria-label="最短の手数"><span class="stat-label">最短</span><span class="stat-num">${level.best}</span></span><span class="stat sleepy" hidden><span class="stat-label">ねむりあと</span><span class="stat-num sleep-now">0</span></span></div>
+        <div class="status-bar"><span class="stat room-tag" aria-label="場所"><span class="room-name">${room.name}</span><span class="stat-label">${li + 1}/${worldSize}</span></span><span class="stat" aria-label="手数"><span class="stat-label">手数</span><span class="stat-num moves-now">0</span></span><span class="stat best-stat" aria-label="最短の手数"><span class="stat-label">最短</span><span class="stat-num">${level.best}</span></span><span class="stat sleepy" hidden aria-label="猫が眠っている残りターン"><span class="stat-label">眠り あと</span><span class="stat-num sleep-now">0</span></span></div>
       </header>
-      <div class="board-wrap"><div class="stage"><svg class="board" xmlns="${SVGNS}" role="img" aria-label="盤。タップかスワイプでネズミを 1 マス動かす"></svg></div>
+      <div class="board-wrap"><div class="stage"><svg class="board" xmlns="${SVGNS}" role="img" aria-label="盤。タップかスワイプでネズミを 1 マス動かす"></svg><p class="caught-why" hidden></p></div>
         <div class="msg-area"><p class="msg" aria-live="polite"></p>
           <div class="fail-bar" hidden><button class="fail-btn undo1" type="button">一つ戻る</button><button class="fail-btn quiet restart1" type="button">最初から</button></div>
+          <p class="sr-only live-alert" role="status" aria-live="assertive"></p>
         </div>
       </div>
       <footer class="dock">
         <div class="footer tools">
-          <button class="tool undo-btn" type="button" aria-label="一つ戻す" disabled>${iconUndo()}</button>
-          <button class="wait-btn" type="button" aria-label="まつ（その場で 1 ターン）"><span class="wait-z">…</span>まつ</button>
+          <button class="tool undo-btn" type="button" aria-label="一つ戻る（長押しで続けて戻る）" disabled>${iconUndo()}</button>
+          <button class="wait-btn" type="button" aria-label="まつ（その場で 1 ターン待つ）"><span class="wait-z">…</span>まつ</button>
           <button class="tool retry-btn" type="button" aria-label="最初から">${iconReset()}</button>
           <button class="tool hint-btn" type="button" aria-label="ヒント">${iconHint()}</button>
         </div>
       </footer>
       <div class="overlay game-message" hidden>
-        <div class="sheet message-card">
+        <div class="sheet message-card" role="dialog" aria-modal="true" aria-labelledby="clear-title">
           <img class="message-mouse" src="${import.meta.env.BASE_URL}art/mouse-win.webp" alt="" width="120" height="120" />
-          <p class="message-title">チーズにとどいた！</p>
+          <p class="message-title" id="clear-title">チーズに届いた！</p>
           <p class="message-best" hidden>最短！</p>
           <p class="message-stars"></p>
           <p class="message-sub"></p>
@@ -154,6 +158,10 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   const movesEl = q('.moves-now');
   const sleepyEl = q('.sleepy');
   const sleepNum = q('.sleep-now');
+  const bestStat = q('.best-stat');
+  const whyEl = q('.caught-why');
+  const liveEl = q('.live-alert');
+  const undo1 = q<HTMLButtonElement>('.undo1');
   if (!next) q('.next-btn').setAttribute('hidden', '');
 
   const mk = (tag: string, attrs: Record<string, string | number>, parent?: Element): SVGElement => {
@@ -180,6 +188,8 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   const actors: SVGGElement[] = [];
   const mouseG = mk('g', { class: 'actor mouse', 'data-role': 'mouse' }, gAct) as SVGGElement;
   const mouseIn = mk('g', { class: 'actor-in' }, mouseG) as SVGGElement;
+  // 弾み（進めない）の 印は アニメが 終わったら 外す（残ると 次の 弾みが 出ない）
+  mouseG.addEventListener('animationend', () => mouseG.classList.remove('bump'));
   L.cats.forEach((c, i) => {
     const g = mk('g', { class: `actor cat cat-${c.k}`, 'data-role': 'cat', 'data-i': i }, gAct) as SVGGElement;
     mk('g', { class: 'actor-in' }, g);
@@ -323,8 +333,14 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     gMark.replaceChildren();
     if (!failed) return;
     const s = failed.s;
-    const near = L.cats.map((_, i) => i).filter((i) => Math.abs(rowOf(s.cp[i]!) - rowOf(s.m)) + Math.abs(colOf(s.cp[i]!) - colOf(s.m)) <= 1);
-    const who = failed.res === RES.SEEN ? L.cats.map((c, i) => (c.k === 'g' ? i : -1)).filter((i) => i >= 0) : near;
+    const all = L.cats.map((_, i) => i);
+    // つかまえた 猫だけに 「！」。見張りは ネズミと 同じ 行か 列に いる 見張り猫
+    let who = failed.res === RES.SEEN
+      ? all.filter((i) => L.cats[i]!.k === 'g' && (rowOf(s.cp[i]!) === rowOf(s.m) || colOf(s.cp[i]!) === colOf(s.m)))
+      : failed.res === RES.SWAP
+        ? all.filter((i) => s.cp[i] === cur.m)
+        : all.filter((i) => s.cp[i] === s.m);
+    if (!who.length) who = all.filter((i) => Math.abs(rowOf(s.cp[i]!) - rowOf(s.m)) + Math.abs(colOf(s.cp[i]!) - colOf(s.m)) <= 1);
     for (const i of who) {
       const c = s.cp[i]!;
       const x = ox(c) + t * 0.78;
@@ -378,6 +394,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     drawHint();
     movesEl.textContent = String(acts.length);
     sleepyEl.hidden = !(s.F > 0);
+    bestStat.hidden = s.F > 0; // 眠っている あいだは 最短の 欄に 残りターンを 出す（行が 折り返さない）
     sleepNum.textContent = String(s.F);
     undoBtn.disabled = (hist.length === 0 && !stash && !failed) || cleared;
     root.dataset.moves = String(acts.length);
@@ -419,7 +436,6 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     else deps.store.setProgress(level.id, { a: acts.join(''), h: hintsUsed });
   };
   const clearHint = (): void => {
-    window.clearTimeout(hintTimer);
     curHint = null;
     delete hintBtn.dataset.stage;
     gHint.replaceChildren();
@@ -450,10 +466,16 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     }
     overlayTimer = window.setTimeout(() => {
       if (disposed) return;
-      q('.message-stars').innerHTML = stars(stn);
+      const starsEl = q('.message-stars');
+      starsEl.innerHTML = stars(stn);
+      starsEl.setAttribute('aria-label', `星 ${stn} / 3`);
+      starsEl.setAttribute('role', 'img');
       q('.message-best').hidden = acts.length > level.best;
-      q('.message-sub').textContent = `${acts.length} 手（最短 ${level.best} 手）${hintsUsed ? `・ヒント ${hintsUsed} 回` : '・ヒントなし'}`;
+      const gap = acts.length - level.best;
+      q('.message-sub').textContent = `${acts.length} 手（${gap > 0 ? `最短まであと ${gap} 手` : '最短'}）${hintsUsed ? `・ヒント ${hintsUsed} 回` : '・ヒントなし'}`;
+      if (!next) q('.message-title').textContent = 'ぜんぶのステージをクリア！';
       q('.game-message').hidden = false;
+      (next ? q<HTMLButtonElement>('.next-btn') : q<HTMLButtonElement>('.again-btn')).focus();
     }, noMotion ? 300 : 1100);
   };
 
@@ -501,7 +523,10 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       } catch {
         /* 無視 */
       }
-      setMsg(o.res === RES.SEEN ? '見張りに見つかった！' : o.res === RES.SWAP ? 'すれちがってつかまった！' : 'つかまった！', true);
+      const why = WHY[o.res] ?? 'つかまった';
+      whyEl.textContent = why;
+      whyEl.hidden = false;
+      liveEl.textContent = `${why}。一つ戻るか、最初からやり直せる`;
       failBar.hidden = false;
       msgEl.hidden = true;
       return;
@@ -513,6 +538,9 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   const hideFail = (): void => {
     failBar.hidden = true;
     msgEl.hidden = false;
+    whyEl.hidden = true;
+    liveEl.textContent = '';
+    undo1.classList.remove('need');
   };
   const undo = (): void => {
     if (cleared) return;
@@ -526,9 +554,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       acts.pop();
     } else if (stash) {
       const sh = stash;
-      hist = sh.hist;
       acts = sh.acts;
-      cur = hist.length ? cloneState(hist[hist.length - 1]!) : initialState(L);
       // 最後の 手の あとの 状態を とりもどす
       cur = replay(acts);
       hist = histOf(acts);
@@ -591,48 +617,72 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     if (ev & EV.TAIL) return TECH.tail!.look;
     return tech.look;
   };
-  const armHint = (): void => {
-    window.clearTimeout(hintTimer);
-    hintTimer = window.setTimeout(() => {
-      clearHint();
-      setMsg(baseMsg());
-    }, 14000);
+  const becauseOf = (ev: number): string => {
+    if (ev & EV.HOLE) return TECH.hole!.because;
+    if (ev & EV.CHEESE) return TECH.cheese!.because;
+    if (ev & EV.SWITCH) return TECH.sw!.because;
+    if (ev & EV.WAIT) return TECH.matsu!.because;
+    if (ev & EV.BACK) return TECH.hiki!.because;
+    if (ev & EV.TAIL) return TECH.tail!.because;
+    return tech.because;
   };
+  // ヒントは 次の 1 手を 動かすまで 出しっぱなし（自動では 消さない）
+  const keyOf = (st: State): string => `${st.m}|${st.cp.join(',')}|${st.sw}|${st.ch}|${st.F}|${st.ph.join(',')}`;
   const doHint = (): void => {
-    if (cleared) return;
+    if (cleared || hintBusy) return;
     if (failed) {
-      setMsg('まず「一つ戻る」をおそう', true, 3000);
+      setMsg('つかまったところ。まず「一つ戻る」を押そう', true, 3000);
+      undo1.classList.add('need');
       return;
     }
     if (curHint && curHint.stage === 1) {
       curHint.stage = 2;
       delete hintBtn.dataset.stage;
       sfx.hint();
-      setMsg(curHint.wait ? '次は「まつ」（その場で 1 ターン）' : `次は ${DIRNAME[curHint.a]} へ（${ARROW[curHint.a]}）`, true);
+      const why = curHint.wait ? TECH.matsu!.because : becauseOf(curHint.ev);
+      setMsg(curHint.wait ? `次は「まつ」（その場で 1 ターン）― ${why}` : `次は${DIRNAME[curHint.a]}へ（${ARROW[curHint.a]}）― ${why}`, true);
       drawHint();
-      armHint();
       return;
     }
-    clearHint();
-    setMsg('考え中…', true);
-    later(() => {
-      const fm = firstMove(L, cur);
+    if (curHint) {
+      // もう こたえまで 出ている。数えなおさず、もう一度 見せる
+      drawHint();
+      return;
+    }
+    const key = keyOf(cur);
+    const show = (fm: { a: number; len: number } | null): void => {
       hintsUsed++;
       sfx.hint();
       persist();
       if (!fm) {
-        setMsg('このままではつんでいる。「一つ戻る」でもどろう', true);
+        setMsg('このままでは行き止まり。「一つ戻る」で戻ろう', true);
         undoBtn.classList.add('need');
         later(() => undoBtn.classList.remove('need'), 2500);
         return;
       }
       const o = step(L, cur, fm.a)!;
-      curHint = { a: fm.a, stage: 1, ev: o.ev, dest: o.s.m, wait: fm.a === WAIT };
+      const wait = fm.a === WAIT;
+      // 矢印は となりの マスに 出す（穴で ワープする 手でも 入口の マス）
+      const dest = wait ? cur.m : L.nb[cur.m * 4 + fm.a]!;
+      curHint = { a: fm.a, stage: 1, ev: o.ev, dest: dest >= 0 ? dest : o.s.m, wait };
       hintBtn.dataset.stage = '1';
       setMsg(`手筋「${moveName(o.ev)}」― ${lookOf(o.ev)}`, true);
       drawHint();
-      armHint();
-    }, 20);
+    };
+    if (hintCache.has(key)) {
+      show(hintCache.get(key)!);
+      return;
+    }
+    hintBusy = true;
+    hintBtn.disabled = true;
+    setMsg('考え中…', true);
+    later(() => {
+      const fm = firstMove(L, cur);
+      hintCache.set(key, fm);
+      hintBusy = false;
+      hintBtn.disabled = false;
+      show(fm);
+    }, 30);
   };
 
   // ---- ワールドの 紹介（1 面目を はじめて 開いた とき 1 回だけ）----
@@ -649,19 +699,25 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     if (!it) return;
     const ov = document.createElement('div');
     ov.className = 'overlay intro-overlay';
-    ov.innerHTML = `<div class="sheet intro-card"><p class="intro-room">${room.name}</p><div class="intro-pic">${pieceSvg(it.kind)}</div><h2 class="sheet-title">${it.title}</h2><p class="intro-text">${it.text}</p><button class="sheet-btn intro-ok" type="button">わかった</button></div>`;
+    ov.innerHTML = `<div class="sheet intro-card" role="dialog" aria-modal="true" aria-labelledby="intro-title"><p class="intro-room">ワールド ${wi + 1}・${room.name}</p><div class="intro-pic">${pieceSvg(it.kind)}</div><h2 class="sheet-title" id="intro-title">${it.title}</h2><p class="intro-text">${it.text}</p><button class="sheet-btn intro-ok" type="button">わかった</button></div>`;
     document.body.appendChild(ov);
     const close = (): void => {
       ov.remove();
       document.removeEventListener('keydown', onEsc);
+      introClose = null;
       try {
-        localStorage.setItem(key, JSON.stringify([...seen, String(wi + 1)]));
+        // ほかの タブで 見た ぶんも 消さないよう 読みなおして 足す
+        const now = JSON.parse(localStorage.getItem(key) ?? '[]') as string[];
+        localStorage.setItem(key, JSON.stringify([...new Set([...now, String(wi + 1)])]));
       } catch {
         /* 無視 */
       }
     };
     const onEsc = (ev: KeyboardEvent): void => {
-      if (ev.key === 'Escape' || ev.key === 'Enter') close();
+      if (ev.key === 'Escape' || ev.key === 'Enter') {
+        ev.preventDefault();
+        close();
+      }
     };
     document.addEventListener('keydown', onEsc);
     ov.addEventListener('click', (ev) => {
@@ -671,7 +727,11 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
         close();
       }
     });
-    introClose = (): void => ov.remove();
+    introClose = (): void => {
+      ov.remove();
+      document.removeEventListener('keydown', onEsc);
+    };
+    ov.querySelector<HTMLButtonElement>('.intro-ok')?.focus();
   }
 
   // ---- ポインタ ----（判定は ui/touch.ts。測定は scripts/touch-sim.ts）
@@ -750,6 +810,8 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   const onKey = (ev: KeyboardEvent): void => {
     if (document.querySelector('.overlay:not([hidden]):not(.game-message)') || ev.ctrlKey || ev.metaKey) return;
     const k = ev.key;
+    // フォーカス中の ボタンなどの Enter / Space は そのボタンに まかせる
+    if ((k === ' ' || k === 'Enter') && (ev.target as HTMLElement | null)?.closest?.('button, a, input, select, textarea')) return;
     if (k === 'ArrowUp' || k === 'w') act(0);
     else if (k === 'ArrowDown' || k === 's') act(1);
     else if (k === 'ArrowLeft' || k === 'a') act(2);
@@ -765,24 +827,23 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   board.addEventListener('pointermove', onMove);
   board.addEventListener('pointerup', onUp);
   board.addEventListener('pointercancel', onCancel);
+  board.addEventListener('lostpointercapture', onCancel);
   root.addEventListener('click', onClick);
   root.addEventListener('pointerdown', onHoldDown);
   root.addEventListener('pointerup', stopHold);
   root.addEventListener('pointercancel', stopHold);
+  undoBtn.addEventListener('pointerleave', stopHold);
   document.addEventListener('keydown', onKey);
   const ro = new ResizeObserver(() => layout());
   ro.observe(wrap);
   layout();
   setMsg(baseMsg());
   if (li === 0 && !cleared && !deps.store.isCleared(level.id)) showIntro();
-  void legal;
-  void HOLE_COLORS;
 
   return () => {
     disposed = true;
     introClose?.();
     stopHold();
-    window.clearTimeout(hintTimer);
     window.clearTimeout(noteTimer);
     window.clearTimeout(overlayTimer);
     for (const id of timers) window.clearTimeout(id);
@@ -792,5 +853,6 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     root.removeEventListener('pointerdown', onHoldDown);
     root.removeEventListener('pointerup', stopHold);
     root.removeEventListener('pointercancel', stopHold);
+    board.removeEventListener('lostpointercapture', onCancel);
   };
 }
