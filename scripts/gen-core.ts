@@ -3,8 +3,8 @@
 //   1. かべで 盤を つくり、S と G を きめる。2. 近道（最短ルートの 集まり）と、近道の 真ん中を さけた 遠回りの 道を 先に 求める。
 //   3. 猫は 近道の 近くに（巡回は 近道を よこぎる ように）おき、遠回りの 道には ほとんど おかない。
 //   4. ソルバーで 解けるか・近道が 罠か・手筋が 必要かを 測る。
-import { EV, W, NN, cellOf, colOf, rowOf, compile, type CatDef, type Dir, type LevelDef } from '../src/engine.ts';
-import { explore, greedyTrap, minEvents, randomSuccess, shortestAvoiding } from '../src/solver.ts';
+import { ACTIONS, EV, W, NN, cellOf, colOf, rowOf, compile, type CatDef, type Dir, type LevelDef } from '../src/engine.ts';
+import { WIN_E, explore, greedyTrap, minEvents, randomSuccess, shortestAvoiding, type Graph } from '../src/solver.ts';
 
 export type Rng = () => number;
 export const pick = <T>(r: Rng, a: T[]): T => a[Math.floor(r() * a.length)]!;
@@ -322,6 +322,42 @@ export interface Metrics {
   p: number; // でたらめ成功率
   ev: Record<string, number>; // 手筋ごとの 最少回数（-1 = 解なし）
   dfb: Record<string, number>; // その手を 使わない 最短手数（999 = 解けない）
+  sol: string; // 最短の 解の 1 本（上下左右待 = UDLR.、ヒントと 同じ 選び方）。兄弟の 面の 重なりを 見る
+}
+/** 最短の 解の 1 本（ヒントと 同じ 順: 上 下 左 右 待機） */
+export function solutionOf(g: Graph): string {
+  const n = g.n;
+  const rem = new Int32Array(n).fill(1e9);
+  const q: number[] = [];
+  for (let u = 0; u < n; u++)
+    for (let a = 0; a < ACTIONS; a++) if (g.nxt[u * ACTIONS + a] === WIN_E) rem[u] = 1;
+  const pred: number[][] = Array.from({ length: n }, () => []);
+  for (let e = 0; e < n * ACTIONS; e++) if (g.nxt[e]! >= 0) pred[g.nxt[e]!]!.push((e / ACTIONS) | 0);
+  for (let u = 0; u < n; u++) if (rem[u] === 1) q.push(u);
+  for (let h = 0; h < q.length; h++) {
+    const v = q[h]!;
+    for (const u of pred[v]!) if (rem[u]! > rem[v]! + 1) {
+      rem[u] = rem[v]! + 1;
+      q.push(u);
+    }
+  }
+  let u = 0;
+  let out = '';
+  for (let k = 0; k < 200; k++) {
+    let moved = false;
+    for (const a of [0, 1, 2, 3, 4]) {
+      const v = g.nxt[u * ACTIONS + a]!;
+      if (v === WIN_E && rem[u] === 1) return out + 'UDLR.'[a];
+      if (v >= 0 && rem[v]! + 1 === rem[u]) {
+        out += 'UDLR.'[a];
+        u = v;
+        moved = true;
+        break;
+      }
+    }
+    if (!moved) break;
+  }
+  return out;
 }
 export const EV_NAMES = Object.keys(EV) as (keyof typeof EV)[];
 
@@ -344,7 +380,7 @@ export function evaluate(def: LevelDef, cap = 300_000, withEv = true): Metrics |
       ev[k] = minEvents(g, EV[k]);
       dfb[k] = shortestAvoiding(g, EV[k]);
     }
-  return { n: g.n, D: g.D, cnt: g.cnt, d0: L.dist0[L.start]!, trap: tr.kind, depth: tr.depth, p: randomSuccess(g), ev, dfb };
+  return { n: g.n, D: g.D, cnt: g.cnt, d0: L.dist0[L.start]!, trap: tr.kind, depth: tr.depth, p: randomSuccess(g), ev, dfb, sol: solutionOf(g) };
 }
 
 // ---- 山登り（ミューテーション）----
@@ -437,12 +473,13 @@ export function mutate(def: LevelDef, r: Rng): LevelDef | null {
   return { id: def.id, map: g.map((row) => row.join('')), cats, tech: def.tech };
 }
 
-export type Goal = { tech: string; ev: keyof typeof EV; min: number; and?: { ev: keyof typeof EV; min: number } } | 'deep' | 'win' | 'plain';
+export type Goal = { tech: string; ev: keyof typeof EV; min: number; and?: { ev: keyof typeof EV; min: number } } | 'deep' | 'win' | 'winhard' | 'plain';
 /** 山登りの 点（大きいほど よい）。D の 範囲と 解の数も 少し 見る */
 export function goalScore(goal: Goal, m: Metrics, Dlo: number, Dhi: number): number {
   let sc = 0;
   if (goal === 'deep') sc = m.trap === 'trap' ? 20 + 4 * Math.min(m.depth, 4) : m.trap === 'bump' ? 3 + 3 * Math.min(m.depth, 4) : 0;
   else if (goal === 'win') sc = m.trap === 'win' ? 20 : 0;
+  else if (goal === 'winhard') sc = m.trap === 'win' ? 20 + 6 * -Math.log10(Math.max(m.p, 1e-12)) : 0; // 勝つ 近道で、でたらめでは 解けにくい 面（W8 の 1 面目。提案 3）
   else if (goal === 'plain') sc = 0;
   else {
     const part = (ev: keyof typeof EV, min: number): number => {

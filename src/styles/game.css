@@ -454,6 +454,8 @@
 
 /* 遊び方: 猫の動きの一覧 */
 .help-cats {
+  list-style: none;
+  padding-left: 0;
   display: grid;
   gap: 8px;
   margin: 10px 0 4px;
@@ -691,17 +693,60 @@
   }
 }
 
-/* 遊び方は 本文 全体で 1 つの スクロール（見出しと 閉じるは 常に 見える） */
-.sheet > .help-body {
-  flex-shrink: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  touch-action: pan-y;
+/* 遊び方は ページ送り（スクロールしない） */
+.help-pages {
   text-align: left;
+  min-height: 0;
 }
-.help-body .help-list {
+.help-page .help-list {
   overflow: visible;
+}
+.help-page .help-list > li + li {
+  margin-top: 6px;
+}
+.help-plain {
+  list-style: none;
+  padding-left: 0;
+}
+.help-sub {
+  margin: 2px 0 0;
+  padding-left: 1.1em;
+  font-size: 13px;
+}
+.help-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.help-nav button {
+  min-width: 84px;
+  height: 44px;
+  border: 0;
+  border-radius: 22px;
+  background: var(--pill-bg, #f3ebe1);
+  color: var(--pill-fg);
+  font: inherit;
+  font-weight: 800;
+  font-size: 15px;
+  cursor: pointer;
+}
+.help-nav button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.help-dots {
+  display: flex;
+  gap: 6px;
+}
+.help-dots i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #d8cbbd;
+}
+.help-dots i.on {
+  background: var(--pill-fg);
 }
 .help-h {
   margin: 14px 0 6px;

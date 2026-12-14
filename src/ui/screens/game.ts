@@ -281,31 +281,41 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     });
     void fresh;
   };
+  // 猫の 次の 動き先は 矢印だけで 見せる（コピーの 猫は 置かない。2026-12-14 持ち主の 指摘）。
+  // 巡回猫 = 実線（決まった 動き）、追いかけ猫・のろま猫 = 点線（ネズミが 待った 場合。ネズミが 動くと 変わる）
   const drawGhosts = (s: State): void => {
+    void s;
     gGhost.replaceChildren();
     if (failed || cleared) return;
     preview.forEach((m, i) => {
       if (m.to === m.from) return;
       const c = L.cats[i]!;
       const col = CAT_COLORS[c.k];
-      const g = mk('g', { class: 'ghost', opacity: 0.4 }, gGhost);
-      g.innerHTML = `<g transform="translate(${ox(m.to)} ${oy(m.to)})">${catSvg(i, s, false, facing[i])}</g>`;
       const x1 = ox(m.from) + t / 2;
       const y1 = oy(m.from) + t / 2;
       const x2 = ox(m.to) + t / 2;
       const y2 = oy(m.to) + t / 2;
-      const dx = x2 - x1;
-      const dy = y2 - y1;
-      const len = Math.hypot(dx, dy) || 1;
-      const sh = t * 0.34;
-      const ux = dx / len;
-      const uy = dy / len;
-      const ex = x2 - ux * sh;
-      const ey = y2 - uy * sh;
-      const sw = Math.max(2.2, t * 0.09);
-      mk('line', { x1: x1 + ux * sh * 0.5, y1: y1 + uy * sh * 0.5, x2: ex - ux * sw * 1.2, y2: ey - uy * sw * 1.2, stroke: col, 'stroke-width': sw, 'stroke-linecap': 'round', 'stroke-dasharray': c.k === 'c' || c.k === 's' ? `${t * 0.14} ${t * 0.1}` : '0', class: 'cat-arrow', 'data-role': 'arrow', 'data-i': i, 'data-to': m.to }, gGhost);
-      const hw = sw * 1.7;
-      mk('polygon', { points: `${ex},${ey} ${ex - ux * hw * 1.6 - uy * hw},${ey - uy * hw * 1.6 + ux * hw} ${ex - ux * hw * 1.6 + uy * hw},${ey - uy * hw * 1.6 - ux * hw}`, fill: col, stroke: INK, 'stroke-width': 1, 'stroke-linejoin': 'round', class: 'cat-arrow' }, gGhost);
+      const len = Math.hypot(x2 - x1, y2 - y1) || 1;
+      const ux = (x2 - x1) / len;
+      const uy = (y2 - y1) / len;
+      const sw = Math.max(3, t * 0.11);
+      const hw = sw * 1.25; // 矢じりの 半幅
+      const hl = sw * 2.1; // 矢じりの 長さ
+      // 根もとは 猫の 体の 端、先は 行き先の マスの 中ほど
+      const sx = x1 + ux * t * 0.36;
+      const sy = y1 + uy * t * 0.36;
+      const tx = x2 + ux * t * 0.08;
+      const ty = y2 + uy * t * 0.08;
+      const bx = tx - ux * hl;
+      const by = ty - uy * hl;
+      const g = mk('g', { class: 'cat-arrow', 'data-role': 'arrow', 'data-i': i, 'data-to': m.to, 'data-kind': c.k }, gGhost);
+      const dash = c.k === 'c' || c.k === 's' ? `${f1(sw * 1.3)} ${f1(sw * 0.9)}` : '0';
+      const head = `${f1(tx)},${f1(ty)} ${f1(bx - uy * hw)},${f1(by + ux * hw)} ${f1(bx + uy * hw)},${f1(by - ux * hw)}`;
+      // 白い ふちどり（床の 市松の 上でも 見える）
+      mk('line', { x1: f1(sx), y1: f1(sy), x2: f1(bx + ux), y2: f1(by + uy), stroke: '#fff', 'stroke-width': sw + 4, 'stroke-linecap': 'round', 'stroke-opacity': 0.9 }, g);
+      mk('polygon', { points: head, fill: '#fff', stroke: '#fff', 'stroke-width': 4, 'stroke-linejoin': 'round', 'stroke-opacity': 0.9 }, g);
+      mk('line', { x1: f1(sx), y1: f1(sy), x2: f1(bx + ux), y2: f1(by + uy), stroke: col, 'stroke-width': sw, 'stroke-linecap': dash === '0' ? 'round' : 'butt', 'stroke-dasharray': dash }, g);
+      mk('polygon', { points: head, fill: col, stroke: INK, 'stroke-width': 1.2, 'stroke-linejoin': 'round' }, g);
     });
   };
   // ネズミが 動ける となりの マス（足あとの 印）。安全かどうかは 出さない
@@ -447,7 +457,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     cleared = true;
     clearHint();
     setMsg('');
-    const stn = deps.store.record(level.id, hintsUsed, acts.length);
+    const stn = deps.store.record(level.id, hintsUsed, acts.length, level.best);
     redraw(true);
     board.classList.add('solved');
     root.classList.add('is-cleared');

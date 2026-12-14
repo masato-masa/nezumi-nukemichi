@@ -37,6 +37,26 @@ const nearStart = (d: LevelDef): number => {
 };
 const diffOf = (m: Metrics): number => -Math.log10(Math.max(m.p, 1e-12));
 void EV_NAMES;
+/** W6〜8 は 全部の 面で その ワールドの 仕掛けを 1 回以上 使う（提案 2、2026-12-14 持ち主 OK） */
+export const GIMMICK: (keyof typeof import('../src/engine.ts').EV | null)[] = [null, null, null, null, null, 'HOLE', 'CHEESE', 'SWITCH'];
+export const gimmickOk = (wi: number, m: Metrics): boolean => !GIMMICK[wi] || m.ev[GIMMICK[wi]!]! >= 1;
+/** 編集距離（最短の 解どうし） */
+export function editDist(a: string, b: string): number {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)] as number[]);
+  for (let j = 1; j <= b.length; j++) d[0]![j] = j;
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++) d[i]![j] = Math.min(d[i - 1]![j]! + 1, d[i]![j - 1]! + 1, d[i - 1]![j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length]![b.length]!;
+}
+const mapDiff = (a: LevelDef, b: LevelDef): number => {
+  let n = 0;
+  for (let r = 0; r < 9; r++) for (let c = 0; c < 9; c++) if (a.map[r]![c] !== b.map[r]![c]) n++;
+  return n;
+};
+/** 兄弟の 面として 近すぎる（提案 1）: 最短の 解が 2 手以内の ちがい、または 盤の ちがいが 4 マス以下 */
+/** ワールドの 中の でたらめ難度の 幅の 上限（提案 3） */
+export const SPREAD = 1.8;
+export const tooSimilar = (a: Entry, b: Entry): boolean => editDist(a.m.sol, b.m.sol) <= 2 || mapDiff(a.def, b.def) <= 4;
 
 export function buildWorld(wi: number, K: number): { pool: Entry[]; chosen: Entry[]; relaxed: string } {
   const P = PLAN[wi]!;
@@ -58,7 +78,8 @@ export function buildWorld(wi: number, K: number): { pool: Entry[]; chosen: Entr
     const d = makeCandidate(r, P.params, '');
     if (d) addEntry(d);
   }
-  const goals: Goal[] = ['deep', 'win', ...[...new Set(P.slots)].map((k) => ({ tech: k, ev: TECH[k]!.ev, min: TECH[k]!.min, and: TECH[k]!.and }))];
+  const G = GIMMICK[wi];
+  const goals: Goal[] = ['deep', 'win', ...(wi === 7 ? (['winhard'] as Goal[]) : []), ...[...new Set(P.slots)].map((k) => ({ tech: k, ev: TECH[k]!.ev, min: TECH[k]!.min, and: TECH[k]!.and ?? (G && TECH[k]!.ev !== G ? { ev: G, min: 1 } : undefined) }))];
   const steps = Math.max(100, Math.floor(K / 2));
   for (const goal of goals) {
     const seeds = [...pool.values()].sort((a, b) => goalScore(goal, b.m, P.Dlo, P.Dhi) - goalScore(goal, a.m, P.Dlo, P.Dhi)).slice(0, 8);
@@ -87,7 +108,7 @@ export function select(wi: number, all: Entry[]): { chosen: Entry[]; relaxed: st
     const T = TECH[k]!;
     const Dt = P.Dlo + ((P.Dhi - P.Dlo) * s) / 4;
     const dt = P.diff - P.slope / 2 + (P.slope * s) / 4;
-    const ok = all.filter((e) => startSafe(e.def) && techOk(k, e.m) && e.m.D >= P.Dlo && e.m.D <= P.Dhi);
+    const ok = all.filter((e) => startSafe(e.def) && techOk(k, e.m) && gimmickOk(wi, e.m) && e.m.D >= P.Dlo && e.m.D <= P.Dhi);
     const cost = (e: Entry): number => 0.5 * Math.log2(e.m.cnt) + 2.0 * Math.abs(diffOf(e.m) - dt) + 0.25 * Math.abs(e.m.D - Dt) + 1.5 * nearStart(e.def);
     ok.sort((a, b) => cost(a) - cost(b));
     // 1 面目は 要素の 必須性（ablation）を 確かめた ものだけ。深い罠・勝つ近道の 候補も 別に 確保する
@@ -109,8 +130,25 @@ export function select(wi: number, all: Entry[]): { chosen: Entry[]; relaxed: st
     take((e) => e.m.trap === 'win', 15);
     return out;
   });
+  if (process.env.DEBUG) console.log("slotCand", slotCand.map((c) => c.length), slotCand.map((c) => c.filter((e) => isDeep(wi, e.m)).length), slotCand.map((c) => c.filter((e) => e.m.trap === "win").length));
   for (let s = 0; s < 5; s++) if (!slotCand[s]!.length) return { chosen: [], relaxed: `slot ${s + 1} に 候補なし（${P.slots[s]}）` };
-  const run = (needDeep: number, needWin: number): Entry[] | null => {
+  // 何度も 呼ぶので 面ごとの 値は 覚えておく
+  const ownMemo = new Map<string, number>();
+  const keyMemo = new Map<string, string>();
+  let ownFn: ((e: Entry, s: number) => number) | null = null;
+  const ownOf = (s: number, i: number, e: Entry): number => {
+    const k = `${s}:${i}`;
+    let v = ownMemo.get(k);
+    if (v === undefined) ownMemo.set(k, (v = ownFn!(e, s)));
+    return v;
+  };
+  const keyOf = (s: number, i: number, e: Entry): string => {
+    const k = `${s}:${i}`;
+    let v = keyMemo.get(k);
+    if (v === undefined) keyMemo.set(k, (v = key(e.def)));
+    return v;
+  };
+  const run = (needDeep: number, needWin: number, bans: Set<string>): { out: Entry[]; cost: number } | null => {
     const INF = 1e18;
     // dp[s][i][deep][win]
     const dp: number[][][][] = slotCand.map((c) => c.map(() => [[INF, INF], [INF, INF], [INF, INF]]));
@@ -123,27 +161,30 @@ export function select(wi: number, all: Entry[]): { chosen: Entry[]; relaxed: st
       void T;
       return 0.5 * Math.log2(e.m.cnt) + 2.0 * Math.abs(diffOf(e.m) - (P.diff - P.slope / 2 + (P.slope * s) / 4)) + 0.25 * Math.abs(e.m.D - (P.Dlo + ((P.Dhi - P.Dlo) * s) / 4)) - (isDeep(wi, e.m) ? 0.3 * Math.min(e.m.depth, 4) : 0) + 1.5 * nearStart(e.def);
     };
+    ownFn = own;
     const prevPack: [number, number, number][][][][] = slotCand.map((c) => c.map(() => [[[-1, 0, 0], [-1, 0, 0]], [[-1, 0, 0], [-1, 0, 0]], [[-1, 0, 0], [-1, 0, 0]]]));
     slotCand[0]!.forEach((e, i) => {
+      if (bans.has(`0:${i}`)) return;
       const [dk, wk] = kinds(e);
-      dp[0]![i]![dk]![wk] = own(e, 0);
+      dp[0]![i]![dk]![wk] = ownOf(0, i, e);
     });
     for (let s = 1; s < 5; s++)
       slotCand[s]!.forEach((e, i) => {
+        if (bans.has(`${s}:${i}`)) return;
         const [dk, wk] = kinds(e);
-        const k = key(e.def);
+        const k = keyOf(s, i, e);
         slotCand[s - 1]!.forEach((pe, pi) => {
-          if (key(pe.def) === k) return;
+          if (keyOf(s - 1, pi, pe) === k) return;
           const pd = diffOf(pe.m);
           const cd = diffOf(e.m);
-          const tr = 3 * Math.max(0, pd - cd - 0.4) + 1.0 * Math.max(0, cd - pd - 1.6) + 1.5 * Math.max(0, pe.m.D - e.m.D - 1);
+          const tr = 3 * Math.max(0, pd - cd - 0.4) + 1.0 * Math.max(0, cd - pd - 1.6) + 3.0 * Math.max(0, cd - pd - 1.0) + 1.5 * Math.max(0, pe.m.D - e.m.D - 1); // 提案 3: 1 面で +1.0 を こえる 上がりを 強く 減点
           for (let d0 = 0; d0 < 3; d0++)
             for (let w0 = 0; w0 < 2; w0++) {
               const base = dp[s - 1]![pi]![d0]![w0]!;
               if (base >= INF) continue;
               const nd = Math.min(2, d0 + dk);
               const nw = Math.min(1, w0 + wk);
-              const v = base + tr + own(e, s);
+              const v = base + tr + ownOf(s, i, e);
               if (v < dp[s]![i]![nd]![nw]!) {
                 dp[s]![i]![nd]![nw] = v;
                 prevPack[s]![i]![nd]![nw] = [pi, d0, w0];
@@ -160,6 +201,7 @@ export function select(wi: number, all: Entry[]): { chosen: Entry[]; relaxed: st
           bi = i * 10 + d * 2 + w;
         }
     if (bi < 0) return null;
+    const cost = best;
     let i = Math.floor(bi / 10);
     let d = Math.floor((bi % 10) / 2);
     let w = bi % 2;
@@ -171,13 +213,50 @@ export function select(wi: number, all: Entry[]): { chosen: Entry[]; relaxed: st
       d = pk[1];
       w = pk[2];
     }
-    return out;
+    return { out, cost };
   };
-  const a = run(2, 1);
+  // 兄弟の 面が 近すぎる 組（提案 1）を 外しながら いちばん 安い 並びを さがす（最良優先。外すほど 高くなる）
+  const solve = (needDeep: number, needWin: number): Entry[] | null => {
+    const idx = (s: number, e: Entry): number => slotCand[s]!.indexOf(e);
+    const heap: { bans: Set<string>; r: { out: Entry[]; cost: number } }[] = [];
+    const seenB = new Set<string>();
+    const push = (bans: Set<string>): void => {
+      const k = [...bans].sort().join(',');
+      if (seenB.has(k)) return;
+      seenB.add(k);
+      const r = run(needDeep, needWin, bans);
+      if (r) heap.push({ bans, r });
+    };
+    push(new Set());
+    for (let it = 0; it < 3000 && heap.length; it++) {
+      heap.sort((x, y) => x.r.cost - y.r.cost);
+      const { bans, r } = heap.shift()!;
+      let clash: [number, number] | null = null;
+      for (let i = 0; i < 5 && !clash; i++) for (let j = i + 1; j < 5 && !clash; j++) if (tooSimilar(r.out[i]!, r.out[j]!)) clash = [i, j];
+      if (!clash) {
+        // 提案 3: ワールドの 中の 難しさの 幅（いちばん 易しい 面 〜 いちばん 難しい 面）を SPREAD 以内に
+        const ds = r.out.map((e) => diffOf(e.m));
+        const lo = ds.indexOf(Math.min(...ds));
+        const hi = ds.indexOf(Math.max(...ds));
+        if (ds[hi]! - ds[lo]! > SPREAD) clash = [lo, hi];
+      }
+      if (process.env.DEBUG && it % 200 === 0) console.log("it", it, r.cost.toFixed(2), clash, r.out.map((e) => diffOf(e.m).toFixed(2)).join(" "));
+      if (!clash) return r.out;
+      // 近すぎる 組: 片方の 枠から「もう片方に 近い 候補」を まとめて 外す（似た 候補が 多いので 1 つずつだと 終わらない）。幅の 超過は その 1 つだけ
+      const [ci, cj] = clash;
+      const similar = tooSimilar(r.out[ci]!, r.out[cj]!);
+      for (const [s, o] of [[cj, ci], [ci, cj]] as [number, number][]) {
+        const add = similar ? slotCand[s]!.map((e, k) => (tooSimilar(e, r.out[o]!) ? `${s}:${k}` : '')).filter(Boolean) : [`${s}:${idx(s, r.out[s]!)}`];
+        push(new Set([...bans, ...add]));
+      }
+    }
+    return null;
+  };
+  const a = solve(2, 1);
   if (a) return { chosen: a, relaxed: '' };
-  const b = run(1, 1);
+  const b = solve(1, 1);
   if (b) return { chosen: b, relaxed: '深い罠 1 面に 緩めた' };
-  const c = run(1, 0);
+  const c = solve(1, 0);
   if (c) return { chosen: c, relaxed: '深い罠 1 面・勝つ近道 なしに 緩めた' };
   return { chosen: [], relaxed: '選べなかった' };
 }

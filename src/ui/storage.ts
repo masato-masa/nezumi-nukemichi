@@ -2,9 +2,14 @@ import { ALL_LEVELS } from '../levels.ts';
 
 // 他のゲームと被らない接頭辞（nezumi:）。クリア・★・最短の手数は 面の番号（1-1〜8-5）に付く。
 // 途中のようす = これまでの 手（0 上 1 下 2 左 3 右 4 待機 の 文字列）と 使ったヒントの数。面を作り直したら v を上げて捨てる。
-const KEY = 'nezumi:v1';
-const KEY_SAVE = 'nezumi:save:v1';
-export const starsOf = (hints: number): 1 | 2 | 3 => (hints === 0 ? 3 : hints <= 2 ? 2 : 1);
+// v2（2026-12-14）: 面を 作り直し、★ に 手数を 入れた。v1 の クリア済み（先へ 進めること）と ★ は 引きつぎ、手数と 途中の 手は 捨てる。
+const KEY = 'nezumi:v2';
+const KEY_OLD = 'nezumi:v1';
+const KEY_SAVE = 'nezumi:save:v2';
+const KEY_SAVE_OLD = 'nezumi:save:v1';
+/** ★: ヒントなし・最短の 手数で ★3。最短より 多いと −1、ヒントを 使うと −1（3 回以上で −2）。いちばん 少なくて ★1 */
+export const starsOf = (hints: number, moves: number, best: number): 1 | 2 | 3 =>
+  Math.max(1, 3 - (moves > best ? 1 : 0) - (hints === 0 ? 0 : hints <= 2 ? 1 : 2)) as 1 | 2 | 3;
 type Rec = { stars: 1 | 2 | 3; moves: number };
 export interface Saved {
   a: string;
@@ -45,8 +50,19 @@ const readObj = <T>(key: string): Record<string, T> => {
   }
 };
 
+const migrate = (): Record<string, Rec> => {
+  if (kv.get(KEY) !== null) return readObj<Rec>(KEY);
+  const old = readObj<Rec>(KEY_OLD);
+  const out: Record<string, Rec> = {};
+  for (const [id, r] of Object.entries(old)) if (r && (r.stars === 1 || r.stars === 2 || r.stars === 3)) out[id] = { stars: r.stars, moves: 0 };
+  kv.set(KEY, JSON.stringify(out));
+  kv.del(KEY_OLD);
+  kv.del(KEY_SAVE_OLD);
+  return out;
+};
+
 export class Progress {
-  private data: Record<string, Rec> = readObj<Rec>(KEY);
+  private data: Record<string, Rec> = migrate();
   private saves: Record<string, Saved> = readObj<Saved>(KEY_SAVE);
   private save(): void {
     kv.set(KEY, JSON.stringify(this.data));
@@ -66,8 +82,8 @@ export class Progress {
     return i === 0 || this.isCleared(ALL_LEVELS[i - 1]!.id);
   }
   /** クリアを記録する。★ は多いほう、手数は 少ないほうを 残す。 */
-  record(id: string, hints: number, moves: number): number {
-    const s = starsOf(hints);
+  record(id: string, hints: number, moves: number, best: number): number {
+    const s = starsOf(hints, moves, best);
     const old = this.data[id];
     this.data[id] = { stars: Math.max(s, old?.stars ?? 0) as 1 | 2 | 3, moves: old?.moves ? Math.min(old.moves, moves) : moves };
     this.save();

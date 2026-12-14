@@ -8,6 +8,7 @@ import { TECH } from '../src/texts.ts';
 import { PLAN } from './plan.ts';
 import { evaluate, type Metrics } from './gen-core.ts';
 import { solveB, type BResult } from './bsolver.ts';
+import { GIMMICK, SPREAD, tooSimilar } from './build-levels.ts';
 
 interface Lv extends LevelDef {
   best: number;
@@ -102,6 +103,7 @@ data.forEach((w, wi) => {
   }
 });
 
+const w8 = (wi: number, i: number): LevelDef => data[wi]!.levels[i]!;
 // ---- ワールドごとの 表 ----
 console.log('\nW | 面の 罠(近道が正解/詰む/ぶつかる) | 深い罠 | 近道の深さ(最大) | でたらめ成功率 −log10 平均（各面）| 最短手数 | 解の数 最大');
 const means: number[] = [];
@@ -125,6 +127,13 @@ rows.forEach((row, wi) => {
     if (up > 2.2) fail(`W${wi + 1} ${i}→${i + 1} 面で でたらめ難度が +${up.toFixed(2)}（急な山）`);
     if (up < -0.7) fail(`W${wi + 1} ${i}→${i + 1} 面で でたらめ難度が ${up.toFixed(2)}（逆転）`);
   }
+  // 提案 1〜3（2026-12-14 持ち主 OK）: 兄弟の 面が 近すぎない・W6〜8 は 全面で 仕掛けを 使う・難しさの 幅
+  for (let i = 0; i < 5; i++)
+    for (let j = i + 1; j < 5; j++)
+      if (tooSimilar({ def: w8(wi, i), m: row[i]!.a }, { def: w8(wi, j), m: row[j]!.a })) fail(`${row[i]!.id} と ${row[j]!.id} が 近すぎる（解 ${row[i]!.a.sol} / ${row[j]!.a.sol}）`);
+  const G = GIMMICK[wi];
+  if (G) for (const r of row) if (r.a.ev[G]! < 1) fail(`${r.id} ワールドの 仕掛けを 使わなくても 解ける`);
+  if (Math.max(...ds) - Math.min(...ds) > SPREAD) fail(`W${wi + 1} 難しさの 幅が ${(Math.max(...ds) - Math.min(...ds)).toFixed(2)}（上限 ${SPREAD}）`);
   for (let i = 1; i < 5; i++) if (row[i]!.a.D + 3 < row[i - 1]!.a.D) fail(`W${wi + 1} ${i + 1} 面の 手数が 前の 面より 3 以上 短い`);
   for (const r of row) {
     if (r.a.cnt > 64) fail(`${r.id} 解の数 ${r.a.cnt}`);

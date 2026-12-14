@@ -14,7 +14,7 @@ const gauss = (r) => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * 
 const b = await launch();
 const ctx = await b.newContext({ viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
 const pg = await ctx.newPage();
-await pg.addInitScript(() => { const d = {}; for (let w = 1; w <= 8; w++) for (let l = 1; l <= 5; l++) d[`${w}-${l}`] = { stars: 1, moves: 1 }; localStorage.setItem('nezumi:v1', JSON.stringify(d)); localStorage.removeItem('nezumi:save:v1'); });
+await pg.addInitScript(() => { const d = {}; for (let w = 1; w <= 8; w++) for (let l = 1; l <= 5; l++) d[`${w}-${l}`] = { stars: 1, moves: 1 }; localStorage.setItem('nezumi:v2', JSON.stringify(d)); localStorage.removeItem('nezumi:save:v2'); });
 await pg.goto(`${url}/?${q}#/play/${id}`);
 await pg.waitForSelector('.board');
 await pg.waitForTimeout(400);

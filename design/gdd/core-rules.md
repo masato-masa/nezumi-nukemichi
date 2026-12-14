@@ -139,8 +139,8 @@ WIN --> 面の終わり（もどす不可）
 **Not Yet Handled**:
 - ⚠️ `dist0` はスイッチ 0 の盤だけで計算するので、スイッチで開いた道を通る手が BACK と判定されることがある（ヒントの文言「ひきかえす」がずれる可能性）。ルールの判定には影響しない。
 
-**Unclear**:
-- ❓ `INTENT UNKNOWN` 猫がネズミのマスに入れるのは「他の猫がそこに立っていない」ときだけ（README のルール 3）。A/B 実装の食い違いから決めた経緯が README にある。意図どおりか持ち主の確認が要る。
+**Decided（2026-12-14 持ち主の OK で確定。以前は Unclear）**:
+- ✅ 猫はネズミのいるマスに入れる（入ればつかまる）。ただし別の猫が立っているマスには、ネズミのマスでも入らない（巡回猫はその場で待ち、追いかけ猫・のろま猫は猫を壁とみなした次に短い道へ）。README のルール 3 と同じ。遊び方の「猫の動き」ページにも書いた。
 
 ---
 
@@ -187,7 +187,7 @@ WIN --> 面の終わり（もどす不可）
 ## Open Questions and Follow-Up Work
 
 ### Questions Needing User Decision
-1. **猫がネズミのマスに入れる条件**（5. Unclear）: 今のままでよいか。
+- （なし。猫がネズミのマスに入れる条件は 2026-12-14 に確定。5. Edge Cases の Decided）
 
 ### Flagged Follow-Up Work
 - [ ] README のルール表は現行どおり。ただし README の世界表（最短手数 12〜23）は 2026-12-05 の作り直し前の数字で、現在は 8〜19（`design/balance/` 参照）。README の更新を提案。
@@ -199,6 +199,7 @@ WIN --> 面の終わり（もどす不可）
 | Date | Author | Changes |
 |---|---|---|
 | 2026-12-13 | Claude (reverse-doc) | Initial reverse-documentation from `src/engine.ts` |
+| 2026-12-14 | Claude | 持ち主の OK で、猫がネズミのマスに入れる条件を確定の規則として書いた |
 
 ---
 
