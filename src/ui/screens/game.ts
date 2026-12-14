@@ -2,7 +2,7 @@ import { EV, RES, WAIT, colOf, compile, initialState, legal, previewCats, rowOf,
 import { getLevel, nextLevelId, worldIndexOf, ALL_LEVELS } from '../../levels.ts';
 import { firstMove } from '../../solver.ts';
 import { TECH, WORLD_TEXT } from '../../texts.ts';
-import { CAT_COLORS, INK, catArt, pieceSvg, type MouseMood, cheeseArt, gateArt, goalArt, holeArt, mouseArt, switchArt, wallArt } from '../art.ts';
+import { INK, catArt, pieceSvg, type MouseMood, cheeseArt, gateArt, goalArt, holeArt, mouseArt, switchArt, wallArt } from '../art.ts';
 import { iconBack, iconGear, iconHelp, iconHint, iconReset, iconUndo } from '../icons.ts';
 import { openHelpSheet, openSettingsSheet } from '../sheets.ts';
 import { sfx } from '../sfx.ts';
@@ -13,6 +13,8 @@ import type { Deps } from '../types.ts';
 
 /** 画面の見出し用: 全ステージを通した番号（1 始まり） */
 const stageNo = (id: string): number => ALL_LEVELS.findIndex((l) => l.id === id) + 1;
+// 矢印の 色（猫の 毛色より 濃い。巡回猫は 道の 点線と 同じ 紫）
+const ARROW_COLORS = { p: '#7a58c8', c: '#d9581f', g: '#4a3f52', s: '#5f6b80' } as const;
 const stars = (n: number): string => [0, 1, 2].map((i) => `<span class="star${i < n ? ' on' : ''}" aria-hidden="true">${i < n ? '★' : '☆'}</span>`).join('');
 const reduced = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const MAX_T = 80;
@@ -290,7 +292,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     preview.forEach((m, i) => {
       if (m.to === m.from) return;
       const c = L.cats[i]!;
-      const col = CAT_COLORS[c.k];
+      const col = ARROW_COLORS[c.k];
       const x1 = ox(m.from) + t / 2;
       const y1 = oy(m.from) + t / 2;
       const x2 = ox(m.to) + t / 2;
@@ -298,18 +300,18 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       const len = Math.hypot(x2 - x1, y2 - y1) || 1;
       const ux = (x2 - x1) / len;
       const uy = (y2 - y1) / len;
-      const sw = Math.max(3, t * 0.11);
-      const hw = sw * 1.25; // 矢じりの 半幅
+      const sw = Math.max(4, t * 0.13);
+      const hw = sw * 1.3; // 矢じりの 半幅
       const hl = sw * 2.1; // 矢じりの 長さ
       // 根もとは 猫の 体の 端、先は 行き先の マスの 中ほど
-      const sx = x1 + ux * t * 0.36;
-      const sy = y1 + uy * t * 0.36;
+      const sx = x1 + ux * t * 0.4;
+      const sy = y1 + uy * t * 0.4;
       const tx = x2 + ux * t * 0.08;
       const ty = y2 + uy * t * 0.08;
       const bx = tx - ux * hl;
       const by = ty - uy * hl;
       const g = mk('g', { class: 'cat-arrow', 'data-role': 'arrow', 'data-i': i, 'data-to': m.to, 'data-kind': c.k }, gGhost);
-      const dash = c.k === 'c' || c.k === 's' ? `${f1(sw * 1.3)} ${f1(sw * 0.9)}` : '0';
+      const dash = c.k === 'c' || c.k === 's' ? `${f1(sw * 1.1)} ${f1(sw * 0.7)}` : '0';
       const head = `${f1(tx)},${f1(ty)} ${f1(bx - uy * hw)},${f1(by + ux * hw)} ${f1(bx + uy * hw)},${f1(by - ux * hw)}`;
       // 白い ふちどり（床の 市松の 上でも 見える）
       mk('line', { x1: f1(sx), y1: f1(sy), x2: f1(bx + ux), y2: f1(by + uy), stroke: '#fff', 'stroke-width': sw + 4, 'stroke-linecap': 'round', 'stroke-opacity': 0.9 }, g);
